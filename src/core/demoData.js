@@ -148,12 +148,12 @@ export function buildDemoDataset() {
       source: 'demo'
     },
     {
-      key: 'demo-pro::evt2',
+      key: 'demo-babel-echo::evt2',
       id: 'evt2',
-      calendarId: 'demo-pro',
-      calendarName: 'Agenda Principal (Google)',
-      calendarColor: '#38bdf8',
-      isDedicatedCalendar: false,
+      calendarId: 'demo-babel-echo',
+      calendarName: 'Babel Echo',
+      calendarColor: '#10b981',
+      isDedicatedCalendar: true,
       title: 'RDV Marc Delacroix',
       motif: 'séance de suivi',
       description: '',
@@ -178,12 +178,12 @@ export function buildDemoDataset() {
       source: 'demo'
     },
     {
-      key: 'demo-pro::evt4',
+      key: 'demo-babel-echo::evt4',
       id: 'evt4',
-      calendarId: 'demo-pro',
-      calendarName: 'Agenda Principal (Google)',
-      calendarColor: '#38bdf8',
-      isDedicatedCalendar: false,
+      calendarId: 'demo-babel-echo',
+      calendarName: 'Babel Echo',
+      calendarColor: '#10b981',
+      isDedicatedCalendar: true,
       title: 'Nadia Benali — Point projet',
       motif: 'point projet',
       description: '',
@@ -225,7 +225,7 @@ export function buildDemoDataset() {
   ];
 
   const reminderStates = {
-    'demo-pro::evt2': {
+    'demo-babel-echo::evt2': {
       status: 'sent',
       channel: 'sms',
       templateId: 'tpl-court',

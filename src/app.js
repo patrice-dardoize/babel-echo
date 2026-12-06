@@ -349,16 +349,27 @@ function getAllCalendars() {
   return app.store.calendarsCache || [];
 }
 
-function isRealGoogleCalendar(cal) {
-  return Boolean(cal && cal.id && !cal.id.startsWith('demo-') && !cal.id.startsWith('local-'));
+function getActiveCalendar() {
+  const cals = getAllCalendars();
+  if (!cals.length) return null;
+  const preferredId =
+    app.settings.defaultTargetCalendarId ||
+    (Array.isArray(app.settings.selectedCalendarIds) && app.settings.selectedCalendarIds[0]) ||
+    app.settings.dedicatedCalendarId;
+  return (
+    cals.find((c) => c.id === preferredId) ||
+    cals.find((c) => c.isDedicated) ||
+    cals[0]
+  );
 }
 
 function getActiveCalendarIds() {
-  const cals = getAllCalendars();
-  if (app.settings.selectedCalendarIds?.length) {
-    return new Set(app.settings.selectedCalendarIds);
-  }
-  return new Set(cals.map((c) => c.id));
+  const active = getActiveCalendar();
+  return active ? new Set([active.id]) : new Set();
+}
+
+function isRealGoogleCalendar(cal) {
+  return Boolean(cal && cal.id && !cal.id.startsWith('demo-') && !cal.id.startsWith('local-'));
 }
 
 function getRawEvents() {
@@ -513,26 +524,23 @@ async function syncAllWithGoogle({ interactive = false } = {}) {
     app.settings.dedicatedCalendarId = dedicated.id;
     app.store.calendarsCache = calendars;
 
-    if (!app.settings.selectedCalendarIds?.length) {
-      const defaults = calendars
-        .filter((c) => c.isDedicated || c.primary)
-        .map((c) => c.id);
-      app.settings.selectedCalendarIds = defaults.length ? defaults : [dedicated.id];
-    }
+    // Ensure a single active synced calendar (Babel Echo dedicated by default)
+    const chosenId =
+      app.settings.defaultTargetCalendarId ||
+      (Array.isArray(app.settings.selectedCalendarIds) && app.settings.selectedCalendarIds[0]) ||
+      dedicated.id;
+    const activeCal = calendars.find((c) => c.id === chosenId) || dedicated;
+    app.settings.defaultTargetCalendarId = activeCal.id;
+    app.settings.selectedCalendarIds = [activeCal.id];
 
     // 2.5 Upload any pending local-only events created while offline/expired token into Google Calendar
     const pendingLocal = (app.store.localEvents || []).filter((ev) => ev.source === 'local');
     let uploadedLocalCount = 0;
     if (pendingLocal.length) {
-      const writableCals = calendars.filter((c) => c.writable !== false);
-      const fallbackCal =
-        writableCals.find((c) => c.id === app.settings.defaultTargetCalendarId) ||
-        dedicated ||
-        writableCals[0];
+      const destCal = activeCal.writable !== false ? activeCal : dedicated;
       const remainingLocal = [];
 
       for (const ev of pendingLocal) {
-        const destCal = writableCals.find((c) => c.id === ev.calendarId) || fallbackCal;
         if (!destCal) {
           remainingLocal.push(ev);
           continue;
@@ -576,9 +584,8 @@ async function syncAllWithGoogle({ interactive = false } = {}) {
       ];
     }
 
-    // 3. Fetch upcoming events across selected calendars (15 days)
-    const activeCals = calendars.filter((c) => app.settings.selectedCalendarIds.includes(c.id));
-    app.store.googleEventsCache = await fetchUpcomingGoogleEvents(activeCals, { daysAhead: 16 });
+    // 3. Fetch upcoming events from the single active synced calendar (15 days)
+    app.store.googleEventsCache = await fetchUpcomingGoogleEvents([activeCal], { daysAhead: 16 });
 
     // 4. Fetch Google Contacts
     try {
@@ -717,22 +724,15 @@ function renderShellChrome() {
     </div>
   `;
 
-  // Sidebar active calendars mini-list
-  const activeIds = getActiveCalendarIds();
-  const activeCals = getAllCalendars().filter((c) => activeIds.has(c.id));
-  $('#sidebar-calendars').innerHTML = activeCals.length
+  // Sidebar single active synced calendar summary
+  const activeCal = getActiveCalendar();
+  $('#sidebar-calendars').innerHTML = activeCal
     ? `
-      <div class="sidebar-cal-title">Agendas actifs</div>
-      ${activeCals
-        .slice(0, 4)
-        .map(
-          (c) => `
-        <div class="sidebar-cal-item">
-          <span class="cal-dot" style="background:${escapeHtml(c.backgroundColor || '#38bdf8')}"></span>
-          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(c.summary)}</span>
-        </div>`
-        )
-        .join('')}
+      <div class="sidebar-cal-title">Calendrier synchronisé</div>
+      <div class="sidebar-cal-item">
+        <span class="cal-dot" style="background:${escapeHtml(activeCal.backgroundColor || '#10b981')}"></span>
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(activeCal.summary)}</span>
+      </div>
     `
     : '';
 
@@ -1006,18 +1006,17 @@ function renderRelancesView() {
   `;
 }
 
-/* -------------------- View 2: Rendez-vous (Agenda & Calendars) -------------------- */
+/* -------------------- View 2: Rendez-vous (Single Synced Google Calendar) -------------------- */
 
 function renderAgendaView() {
-  const calendars = getAllCalendars();
-  const activeIds = getActiveCalendarIds();
+  const activeCal = getActiveCalendar();
   const items = getEnrichedEvents({ respectHorizon: true });
 
   // Group by YYYY-MM-DD
   const groups = new Map();
   for (const item of items) {
     const d = new Date(item.event.start);
-    const key = d.toISOString().slice(0, 10);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     if (!groups.has(key)) {
       const label = new Intl.DateTimeFormat(getLang() === 'en' ? 'en-GB' : 'fr-FR', {
         weekday: 'long',
@@ -1032,96 +1031,74 @@ function renderAgendaView() {
   return `
     <div class="glass-panel toolbar">
       <div>
-        <h2 style="margin:0;font-size:16px;">Rendez-vous &amp; Agendas Google</h2>
-        <p style="margin:3px 0 0;font-size:12.5px;color:var(--text-muted);">
-          Combinez l'agenda dédié <strong>« ${APP_CONFIG.dedicatedCalendarName} »</strong> (visible dans Google Calendar) et vos agendas Google existants.
+        <h2 style="margin:0;font-size:16px;">Rendez-vous</h2>
+        <p style="margin:3px 0 0;font-size:12.5px;color:var(--text-muted);display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+          <span>Calendrier synchronisé :</span>
+          ${
+            activeCal
+              ? `<span style="display:inline-flex;align-items:center;gap:6px;font-weight:700;color:var(--text-main);">
+                   <span class="cal-dot" style="background:${escapeHtml(activeCal.backgroundColor || '#10b981')}"></span>
+                   ${escapeHtml(activeCal.summary)}
+                 </span>`
+              : `<strong>Aucun calendrier connecté</strong>`
+          }
         </p>
       </div>
       <div class="toolbar-group">
-        ${
-          getGoogleSession().connected && !app.settings.demoMode
-            ? `<button id="btn-ensure-dedicated" type="button" class="glass-btn">✦ Vérifier agenda dédié</button>`
-            : ''
-        }
+        <button id="btn-agenda-pick-cal" type="button" class="glass-btn">⚙ Changer de calendrier</button>
         <button id="btn-agenda-new-rdv" type="button" class="glass-btn glass-btn-primary">${t('btnNewRdv')}</button>
       </div>
     </div>
 
-    <div class="agenda-layout">
-      <aside class="glass-panel agenda-cal-panel">
-        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-dim);">
-          Agendas synchronisés
-        </div>
-        ${
-          calendars.length
-            ? calendars
-                .map(
-                  (cal) => `
-              <label class="cal-toggle-row">
-                <span style="display:flex;align-items:center;gap:8px;min-width:0;">
-                  <span class="cal-dot" style="background:${escapeHtml(cal.backgroundColor || '#38bdf8')}"></span>
-                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                    <strong>${escapeHtml(cal.summary)}</strong>
-                    ${cal.isDedicated ? '<br><small style="color:var(--accent-emerald);">Agenda dédié Babel Echo</small>' : ''}
-                  </span>
-                </span>
-                <input type="checkbox" data-toggle-cal="${escapeHtml(cal.id)}" ${activeIds.has(cal.id) ? 'checked' : ''} />
-              </label>`
-                )
-                .join('')
-            : `<p class="settings-desc">Connectez votre compte Google dans Paramètres pour lister vos agendas.</p>`
-        }
-      </aside>
-
-      <div>
-        ${
-          !groups.size
-            ? `<div class="glass-panel" style="padding:34px;text-align:center;color:var(--text-muted);">${t('noAppointments')}</div>`
-            : Array.from(groups.values())
-                .map(
-                  (g) => `
-              <section class="agenda-day-group">
-                <div class="agenda-day-header">${escapeHtml(g.label)}</div>
-                ${g.items
-                  .map(({ event, contact, status }) => {
-                    const startT = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(new Date(event.start));
-                    const endT = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(new Date(event.end));
-                    return `
-                      <div class="glass-card glass-card-hover agenda-event-row">
-                        <div style="display:flex;align-items:center;gap:12px;min-width:0;">
-                          <div class="time-chip mono" style="text-align:center;">
-                            ${startT}<br><span style="font-size:10.5px;opacity:0.8;">${endT}</span>
-                          </div>
-                          <div style="min-width:0;">
-                            <div style="font-weight:700;font-size:14.5px;">${escapeHtml(event.title)}</div>
-                            <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
-                              ${event.location ? `📍 ${escapeHtml(event.location)} · ` : ''}${escapeHtml(event.calendarName || 'Agenda')}
-                            </div>
-                          </div>
+    <div>
+      ${
+        !groups.size
+          ? `<div class="glass-panel" style="padding:34px;text-align:center;color:var(--text-muted);">${t('noAppointments')}</div>`
+          : Array.from(groups.values())
+              .map(
+                (g) => `
+            <section class="agenda-day-group">
+              <div class="agenda-day-header">${escapeHtml(g.label)}</div>
+              ${g.items
+                .map(({ event, contact, status }) => {
+                  const startT = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(new Date(event.start));
+                  const endT = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(new Date(event.end));
+                  return `
+                    <div class="glass-card glass-card-hover agenda-event-row">
+                      <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+                        <div class="time-chip mono" style="text-align:center;">
+                          ${startT}<br><span style="font-size:10.5px;opacity:0.8;">${endT}</span>
                         </div>
-
-                        <div class="rdv-actions-group">
-                          ${
-                            contact
-                              ? `${renderSourcePill(contact.source)} <span style="font-size:12.5px;">${escapeHtml(getContactDisplayName(contact))}</span>`
-                              : `<button type="button" class="glass-btn glass-btn-sm" data-link-event="${escapeHtml(event.key)}">⚠ ${t('btnLinkContact')}</button>`
-                          }
-                          <button type="button" class="glass-btn glass-btn-sm" data-edit-event="${escapeHtml(event.key)}" title="Modifier ou supprimer ce rendez-vous">✏️ Modifier</button>
-                          ${
-                            contact
-                              ? `<button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-open-sms-modal="${escapeHtml(event.key)}">💬 ${status === 'sent' ? 'Relancé ✓' : 'SMS'}</button>`
-                              : ''
-                          }
+                        <div style="min-width:0;">
+                          <div style="font-weight:700;font-size:14.5px;">${escapeHtml(event.title)}</div>
+                          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
+                            ${event.location ? `📍 ${escapeHtml(event.location)} · ` : ''}${escapeHtml(event.calendarName || 'Agenda')}
+                            ${event.source === 'local' ? ' · <span style="color:var(--accent-amber);font-weight:600;">Local</span>' : ''}
+                          </div>
                         </div>
                       </div>
-                    `;
-                  })
-                  .join('')}
-              </section>`
-                )
-                .join('')
-        }
-      </div>
+
+                      <div class="rdv-actions-group">
+                        ${
+                          contact
+                            ? `${renderSourcePill(contact.source)} <span style="font-size:12.5px;">${escapeHtml(getContactDisplayName(contact))}</span>`
+                            : `<button type="button" class="glass-btn glass-btn-sm" data-link-event="${escapeHtml(event.key)}">⚠ ${t('btnLinkContact')}</button>`
+                        }
+                        <button type="button" class="glass-btn glass-btn-sm" data-edit-event="${escapeHtml(event.key)}" title="Modifier ou supprimer ce rendez-vous">✏️ Modifier</button>
+                        ${
+                          contact
+                            ? `<button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-open-sms-modal="${escapeHtml(event.key)}">💬 ${status === 'sent' ? 'Relancé ✓' : 'SMS'}</button>`
+                            : ''
+                        }
+                      </div>
+                    </div>
+                  `;
+                })
+                .join('')}
+            </section>`
+              )
+              .join('')
+      }
     </div>
   `;
 }
@@ -1432,13 +1409,10 @@ function renderSettingsView() {
     `;
   } else if (app.settingsTab === 'calendar') {
     const calendars = getAllCalendars();
-    const writableCals = calendars.filter((c) => c.writable !== false);
-    const activeIds = getActiveCalendarIds();
-    const defaultCalId =
-      app.settings.defaultTargetCalendarId ||
-      writableCals.find((c) => c.isDedicated)?.id ||
-      writableCals[0]?.id ||
-      '';
+    const activeCal = getActiveCalendar();
+    const activeCalLabel = activeCal
+      ? `${activeCal.summary}${activeCal.isDedicated ? ' (Babel Echo par défaut)' : activeCal.primary ? ' (Principal Google)' : ''}`
+      : 'Babel Echo (par défaut)';
 
     body = `
       <section class="settings-screen">
@@ -1447,70 +1421,63 @@ function renderSettingsView() {
           <p class="panel-sub">${escapeHtml(t('settingsCalendarSub'))}</p>
         </div>
 
-        <div class="glass-card settings-subcard">
-          <label class="field-col">
-            <span class="field-label" style="margin:0;">Calendrier par défaut pour les nouveaux rendez-vous</span>
-            <select id="sel-default-cal" class="glass-select">
-              ${
-                writableCals.length
-                  ? writableCals
-                      .map(
-                        (c) =>
-                          `<option value="${escapeHtml(c.id)}" ${c.id === defaultCalId ? 'selected' : ''}>${escapeHtml(c.summary)}${c.isDedicated ? ' (Babel Echo par défaut)' : c.primary ? ' (Principal Google)' : ''}</option>`
-                      )
-                      .join('')
-                  : `<option value="demo-babel-echo">Babel Echo (par défaut)</option>`
-              }
-            </select>
-          </label>
+        <div class="glass-card settings-subcard ${app.openDropdown === 'calendar' ? 'has-open-dd' : ''}">
+          <span class="field-label" style="margin:0;">Calendrier Google synchronisé (1 seul calendrier actif)</span>
+          <div class="glass-dd">
+            <button type="button" class="glass-dd-btn" data-dd-toggle="calendar">
+              <span style="display:inline-flex;align-items:center;gap:8px;min-width:0;">
+                <span class="cal-dot" style="background:${escapeHtml(activeCal?.backgroundColor || '#10b981')}"></span>
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(activeCalLabel)}</span>
+              </span>
+              <span>▾</span>
+            </button>
+            ${
+              app.openDropdown === 'calendar'
+                ? `<div class="glass-dd-menu">
+                    ${
+                      calendars.length
+                        ? calendars
+                            .map((cal) => {
+                              const isSel = activeCal && cal.id === activeCal.id;
+                              const tag = cal.isDedicated
+                                ? ' (Babel Echo par défaut)'
+                                : cal.primary
+                                  ? ' (Principal Google)'
+                                  : '';
+                              return `
+                              <button type="button" class="glass-dd-item ${isSel ? 'active' : ''}" data-dd-pick="calendar" data-dd-val="${escapeHtml(cal.id)}">
+                                <span style="display:inline-flex;align-items:center;gap:8px;min-width:0;">
+                                  <span class="cal-dot" style="background:${escapeHtml(cal.backgroundColor || '#38bdf8')}"></span>
+                                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cal.summary + tag)}</span>
+                                </span>
+                                ${isSel ? '<span>✓</span>' : ''}
+                              </button>`;
+                            })
+                            .join('')
+                        : `<div style="padding:8px 10px;font-size:12.5px;color:var(--text-dim);">Connectez votre compte Google pour lister vos calendriers.</div>`
+                    }
+                  </div>`
+                : ''
+            }
+          </div>
           <p class="settings-desc">
-            Lorsqu'un rendez-vous est créé depuis l'agenda ou depuis la fiche d'un contact, il sera enregistré dans ce calendrier et visible immédiatement dans Google Calendar.
+            Tous les rendez-vous lus pour vos relances SMS ainsi que les nouveaux rendez-vous créés depuis Babel Echo sont synchronisés uniquement avec ce calendrier dans Google Calendar.
           </p>
-        </div>
-
-        <div class="glass-card settings-subcard">
-          <strong style="font-size:13.5px;">Calendriers Google lus pour préparer les relances SMS</strong>
-          ${
-            calendars.length
-              ? calendars
-                  .map(
-                    (cal) => `
-                <label class="cal-toggle-row">
-                  <span style="display:flex;align-items:center;gap:8px;min-width:0;">
-                    <span class="cal-dot" style="background:${escapeHtml(cal.backgroundColor || '#38bdf8')}"></span>
-                    <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                      <strong>${escapeHtml(cal.summary)}</strong>
-                      ${cal.isDedicated ? ' <small style="color:var(--accent-emerald);">· Dédié Babel Echo</small>' : cal.primary ? ' <small style="color:var(--text-dim);">· Google existant</small>' : ''}
-                    </span>
-                  </span>
-                  <input type="checkbox" data-toggle-cal="${escapeHtml(cal.id)}" ${activeIds.has(cal.id) ? 'checked' : ''} />
-                </label>`
-                  )
-                  .join('')
-              : `<p class="settings-desc">Connectez votre compte Google pour afficher vos calendriers existants.</p>`
-          }
         </div>
 
         <div class="glass-card settings-subcard">
           <strong style="font-size:13.5px;">Créer un nouveau calendrier dans Google Calendar</strong>
           <p class="settings-desc">
-            Créez un calendrier secondaire dédié (ex. <em>« Babel Echo »</em>, <em>« Consultations »</em>, <em>« Clients »</em>) qui reste isolé de votre agenda personnel tout en étant 100 % visible dans Google Calendar.
+            Créez un calendrier secondaire dédié (ex. <em>« Babel Echo »</em>, <em>« Consultations »</em>, <em>« Clients »</em>) : il reste séparé de votre agenda personnel tout en étant 100 % visible dans Google Calendar et deviendra votre calendrier synchronisé.
           </p>
           <div class="form-grid-2">
             <label class="field-col">
               <span>Nom du nouveau calendrier</span>
-              <input id="inp-new-cal-name" type="text" class="glass-input" placeholder="Ex : Babel Echo Pro" />
+              <input id="inp-new-cal-name" type="text" class="glass-input" placeholder="Ex : Consultations" />
             </label>
-            <label class="field-col">
-              <span>Définir comme calendrier par défaut</span>
-              <div style="display:flex;align-items:center;height:36px;gap:8px;">
-                <input id="chk-new-cal-default" type="checkbox" checked />
-                <span style="font-size:12.5px;color:var(--text-muted);">Oui, utiliser par défaut</span>
-              </div>
-            </label>
-          </div>
-          <div class="btn-row">
-            <button id="btn-create-new-cal" type="button" class="glass-btn glass-btn-primary">+ Créer ce calendrier</button>
+            <div style="display:flex;align-items:flex-end;">
+              <button id="btn-create-new-cal" type="button" class="glass-btn glass-btn-primary" style="width:100%;">+ Créer et utiliser ce calendrier</button>
+            </div>
           </div>
         </div>
       </section>
@@ -2194,10 +2161,8 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
   const preContact = selectedContactId ? contacts.find((c) => c.id === selectedContactId) : null;
 
   const targetCal = isEdit
-    ? calendars.find((c) => c.id === existingEv.calendarId) || calendars[0]
-    : calendars.find((c) => c.id === app.settings.defaultTargetCalendarId) ||
-      calendars.find((c) => c.isDedicated) ||
-      calendars[0];
+    ? calendars.find((c) => c.id === existingEv.calendarId) || getActiveCalendar() || calendars[0]
+    : getActiveCalendar() || calendars[0];
 
   const startRef = isEdit ? new Date(existingEv.start) : new Date(Date.now() + 86400000);
   const yyyy = startRef.getFullYear();
@@ -2264,21 +2229,14 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
           <span>Motif du rendez-vous</span>
           <input id="rdv-motif" type="text" class="glass-input" value="${escapeHtml(initialMotif)}" placeholder="ex : Bilan, 1er RDV, Suivi" />
         </label>
-        <label class="field-col">
-          <span>Agenda de destination</span>
-          <select id="rdv-calendar" class="glass-select">
-            ${
-              calendars.length
-                ? calendars
-                    .map(
-                      (cal) =>
-                        `<option value="${escapeHtml(cal.id)}" ${targetCal && cal.id === targetCal.id ? 'selected' : ''}>${escapeHtml(cal.summary)}${cal.isDedicated ? ' (dédié)' : ''}</option>`
-                    )
-                    .join('')
-                : `<option value="local-babel-echo">Babel Echo (local)</option>`
-            }
-          </select>
-        </label>
+        <div class="field-col">
+          <span>Calendrier synchronisé</span>
+          <div class="glass-input" style="display:flex;align-items:center;gap:8px;opacity:0.9;">
+            <span class="cal-dot" style="background:${escapeHtml(targetCal?.backgroundColor || '#10b981')}"></span>
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(targetCal?.summary || 'Babel Echo')}</span>
+          </div>
+          <input id="rdv-calendar" type="hidden" value="${escapeHtml(targetCal?.id || 'demo-babel-echo')}" />
+        </div>
       </div>
 
       <label class="field-col">
@@ -3007,33 +2965,14 @@ function bindActiveViewEvents() {
   const agendaAddBtn = $('#btn-agenda-new-rdv');
   if (agendaAddBtn) agendaAddBtn.onclick = () => openNewAppointmentModal('');
 
-  const ensureDedBtn = $('#btn-ensure-dedicated');
-  if (ensureDedBtn) {
-    ensureDedBtn.onclick = async () => {
-      try {
-        await ensureDedicatedCalendar();
-        await syncAllWithGoogle();
-      } catch (err) {
-        showToast(err.message);
-      }
+  const agendaPickCalBtn = $('#btn-agenda-pick-cal');
+  if (agendaPickCalBtn) {
+    agendaPickCalBtn.onclick = () => {
+      app.nav = 'settings';
+      app.settingsTab = 'calendar';
+      renderApp();
     };
   }
-
-  $$('[data-toggle-cal]').forEach((chk) => {
-    chk.onchange = async () => {
-      const calId = chk.dataset.toggleCal;
-      const current = new Set(app.settings.selectedCalendarIds || getAllCalendars().map((c) => c.id));
-      if (chk.checked) current.add(calId);
-      else current.delete(calId);
-      app.settings.selectedCalendarIds = Array.from(current);
-      await saveSettings();
-      if (!app.settings.demoMode && getGoogleSession().connected) {
-        await syncAllWithGoogle();
-      } else {
-        renderApp();
-      }
-    };
-  });
 
   // Contacts View
   $$('[data-cfilter]').forEach((btn) => {
@@ -3251,28 +3190,25 @@ function bindActiveViewEvents() {
         await saveSettings();
         applyThemeAndAppearance();
         renderApp();
+      } else if (kind === 'calendar') {
+        app.settings.defaultTargetCalendarId = val;
+        app.settings.selectedCalendarIds = [val];
+        await saveSettings();
+        const pickedCal = getAllCalendars().find((c) => c.id === val);
+        showToast(`Calendrier synchronisé : « ${pickedCal?.summary || val} » ✓`);
+        if (!app.settings.demoMode && getGoogleSession().connected) {
+          await syncAllWithGoogle();
+        } else {
+          renderApp();
+        }
       }
     };
   });
-
-  const selDefCal = $('#sel-default-cal');
-  if (selDefCal) {
-    selDefCal.onchange = async () => {
-      app.settings.defaultTargetCalendarId = selDefCal.value;
-      const set = new Set(app.settings.selectedCalendarIds || getAllCalendars().map((c) => c.id));
-      set.add(selDefCal.value);
-      app.settings.selectedCalendarIds = Array.from(set);
-      await saveSettings();
-      showToast('Calendrier par défaut mis à jour ✓');
-      renderApp();
-    };
-  }
 
   const btnCreateCal = $('#btn-create-new-cal');
   if (btnCreateCal) {
     btnCreateCal.onclick = async () => {
       const name = $('#inp-new-cal-name')?.value.trim();
-      const setAsDefault = Boolean($('#chk-new-cal-default')?.checked);
       if (!name) {
         showToast('Saisissez un nom pour le nouveau calendrier.');
         return;
@@ -3294,14 +3230,16 @@ function bindActiveViewEvents() {
           };
         }
         app.store.calendarsCache = [...(app.store.calendarsCache || []), createdCal];
-        const set = new Set(app.settings.selectedCalendarIds || []);
-        set.add(createdCal.id);
-        app.settings.selectedCalendarIds = Array.from(set);
-        if (setAsDefault) app.settings.defaultTargetCalendarId = createdCal.id;
+        app.settings.defaultTargetCalendarId = createdCal.id;
+        app.settings.selectedCalendarIds = [createdCal.id];
         await saveSettings();
         await saveStore();
-        showToast(`Calendrier « ${name} » créé ✓`);
-        renderApp();
+        showToast(`Calendrier « ${name} » créé et sélectionné ✓`);
+        if (!app.settings.demoMode && getGoogleSession().connected) {
+          await syncAllWithGoogle();
+        } else {
+          renderApp();
+        }
       } catch (err) {
         showToast(`Erreur création calendrier : ${err.message}`);
       }

@@ -75,7 +75,7 @@ export const en = {
   settingsNavSecurity: 'Security & Identity',
   settingsNavAbout: 'Version & Device',
   settingsCalendarTitle: 'Calendar Selection',
-  settingsCalendarSub: 'Use the default "Babel Echo" calendar, pick an existing Google Calendar, or create a new one visible in Google Calendar.',
+  settingsCalendarSub: 'Pick the single Google Calendar synced with Babel Echo ("Babel Echo" by default, an existing Google Calendar, or create a new one).',
   settingsInstallTitle: 'Install the App',
   settingsInstallSub: 'Install Babel Echo as a PWA on Windows (Edge / Chrome) or scan this QR code from your Android phone.',
   settingsGoogleTitle: 'Google Account & Sync',
