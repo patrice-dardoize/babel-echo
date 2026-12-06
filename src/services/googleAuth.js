@@ -13,6 +13,7 @@ let tokenExpiresAt = 0;
 let cachedEmail = null;
 let cachedName = null;
 let cachedPicture = null;
+let cachedScope = '';
 let lastClientId = APP_CONFIG.googleClientId || '';
 let gisLoadPromise = null;
 let tokenRefreshPromise = null;
@@ -29,7 +30,8 @@ async function saveGoogleSession() {
       tokenExpiresAt,
       email: cachedEmail || null,
       name: cachedName || null,
-      picture: cachedPicture || null
+      picture: cachedPicture || null,
+      scope: cachedScope || ''
     });
   } catch {
     // Ignore private mode / quota errors
@@ -44,6 +46,7 @@ export async function restoreGoogleSession(clientId = APP_CONFIG.googleClientId)
     if (saved.email) cachedEmail = saved.email;
     if (saved.name) cachedName = saved.name;
     if (saved.picture) cachedPicture = saved.picture;
+    if (saved.scope) cachedScope = saved.scope;
     if (saved.accessToken && Number(saved.tokenExpiresAt) > Date.now()) {
       accessToken = saved.accessToken;
       tokenExpiresAt = Number(saved.tokenExpiresAt);
@@ -76,6 +79,7 @@ export async function disconnectGoogle() {
   cachedEmail = null;
   cachedName = null;
   cachedPicture = null;
+  cachedScope = '';
   try {
     if (prevToken && window.google?.accounts?.oauth2?.revoke) {
       window.google.accounts.oauth2.revoke(prevToken, () => {});
@@ -180,6 +184,7 @@ async function fetchGoogleUserInfo(token) {
 
 async function applyTokenResult(result, hint = '') {
   accessToken = result.access_token;
+  if (result.scope) cachedScope = String(result.scope);
   const expiresIn = Math.max(120, Number(result.expires_in || 3600));
   tokenExpiresAt = Date.now() + expiresIn * 1000 - REFRESH_MARGIN_MS;
 
@@ -199,12 +204,12 @@ async function applyTokenResult(result, hint = '') {
 
 export async function ensureGoogleToken(
   clientId = lastClientId || APP_CONFIG.googleClientId,
-  { interactive = false, forceSelectAccount = false, hintEmail = '' } = {}
+  { interactive = false, forceSelectAccount = false, forceConsent = false, hintEmail = '' } = {}
 ) {
   if (clientId) lastClientId = clientId;
   const effectiveClientId = clientId || lastClientId || APP_CONFIG.googleClientId || '';
 
-  if (accessToken && Date.now() < tokenExpiresAt) {
+  if (accessToken && Date.now() < tokenExpiresAt && !forceConsent) {
     return { token: accessToken, email: cachedEmail, refreshed: false };
   }
 
@@ -217,7 +222,7 @@ export async function ensureGoogleToken(
   tokenRefreshPromise = (async () => {
     const gisReady = await loadGisScript();
 
-    if (!forceSelectAccount && hint && navigator.onLine && gisReady) {
+    if (!forceSelectAccount && !forceConsent && hint && navigator.onLine && gisReady) {
       try {
         const silentRes = await requestTokenViaGis(effectiveClientId, { prompt: 'none', hint });
         await applyTokenResult(silentRes, hint);
@@ -231,7 +236,15 @@ export async function ensureGoogleToken(
       return { token: null, email: cachedEmail, refreshed: false };
     }
 
-    const promptMode = forceSelectAccount ? 'select_account' : hint ? '' : 'select_account';
+    const promptMode = forceConsent
+      ? forceSelectAccount
+        ? 'select_account consent'
+        : 'consent'
+      : forceSelectAccount
+        ? 'select_account consent'
+        : hint
+          ? ''
+          : 'select_account consent';
     let tokenRes;
     if (gisReady) {
       try {
@@ -255,10 +268,26 @@ export async function ensureGoogleToken(
 }
 
 export async function connectGoogle(clientId, options = {}) {
-  const { interactive = true, forceSelectAccount = !cachedEmail, hintEmail = '' } = options;
-  const res = await ensureGoogleToken(clientId, { interactive, forceSelectAccount, hintEmail });
+  const {
+    interactive = true,
+    forceSelectAccount = !cachedEmail,
+    forceConsent = !cachedScope.includes('calendar'),
+    hintEmail = ''
+  } = options;
+  const res = await ensureGoogleToken(clientId, {
+    interactive,
+    forceSelectAccount,
+    forceConsent,
+    hintEmail
+  });
   if (!res.token) throw new Error('Connexion Google non établie');
   return getGoogleSession();
+}
+
+export function clearCachedGoogleToken() {
+  accessToken = null;
+  tokenExpiresAt = 0;
+  cachedScope = '';
 }
 
 export async function googleApiFetch(url, options = {}, { interactive = false } = {}) {

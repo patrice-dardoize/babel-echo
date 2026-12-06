@@ -1,11 +1,41 @@
 import { APP_CONFIG } from '../config.js';
-import { googleApiFetch } from './googleAuth.js';
+import { clearCachedGoogleToken, googleApiFetch } from './googleAuth.js';
 
 const CAL_BASE = 'https://www.googleapis.com/calendar/v3';
 
+async function parseGoogleCalendarError(res, fallbackPrefix) {
+  let detail = '';
+  let reason = '';
+  try {
+    const errJson = await res.json();
+    detail = errJson?.error?.message || '';
+    reason = errJson?.error?.errors?.[0]?.reason || errJson?.error?.status || '';
+  } catch {
+    // Non-JSON response
+  }
+
+  if (res.status === 403) {
+    if (
+      reason === 'accessNotConfigured' ||
+      /has not been used in project|is disabled/i.test(detail)
+    ) {
+      return "API Google Calendar désactivée dans votre projet Google Cloud : activez « Google Calendar API » dans Google Cloud Console → API et services → Bibliothèque.";
+    }
+    if (
+      reason === 'insufficientPermissions' ||
+      /insufficient|scope/i.test(detail)
+    ) {
+      clearCachedGoogleToken();
+      return "Autorisation Google Calendar non accordée : reconnectez Google en cochant l'accès à Google Calendar (et vérifiez que le scope calendar est autorisé dans votre écran de consentement Google Cloud).";
+    }
+  }
+
+  return `${fallbackPrefix} (${res.status})${detail ? ` — ${detail}` : ''}`;
+}
+
 export async function listGoogleCalendars() {
   const res = await googleApiFetch(`${CAL_BASE}/users/me/calendarList?minAccessRole=reader`);
-  if (!res.ok) throw new Error(`Google Calendar list failed (${res.status})`);
+  if (!res.ok) throw new Error(await parseGoogleCalendarError(res, 'Google Calendar list failed'));
   const data = await res.json();
   return (data.items || []).map((cal) => ({
     id: cal.id,
@@ -37,7 +67,7 @@ export async function createNamedGoogleCalendar(summary, description = '') {
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Paris'
     })
   });
-  if (!res.ok) throw new Error(`Création du calendrier échouée (${res.status})`);
+  if (!res.ok) throw new Error(await parseGoogleCalendarError(res, 'Création du calendrier échouée'));
   const created = await res.json();
   return {
     id: created.id,
