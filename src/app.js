@@ -10,12 +10,18 @@ import {
 import { hashPin, verifyPinHash } from './core/crypto.js';
 import { renderQrSvg } from './core/qr.js';
 import {
+  buildAppContactsFromCsv,
+  decodeCsvBuffer,
+  detectCsvColumnMapping,
+  detectCsvHasHeader,
   formatPhoneDisplay,
   getContactDisplayName,
   isContactPickerSupported,
   mergeContactsByPriority,
+  mergeImportedAppContacts,
   normalizePhone,
   normalizeText,
+  parseCsvTable,
   parseVCard,
   pickPhoneContacts
 } from './core/contacts.js';
@@ -1331,7 +1337,8 @@ function renderContactsView() {
       </div>
       <div class="toolbar-group">
         <button id="btn-pick-phone-contacts" type="button" class="glass-btn">📱 ${t('btnImportPhone')}</button>
-        <button id="btn-import-vcf" type="button" class="glass-btn">📂 ${t('btnImportVcf')}</button>
+        <button id="btn-import-vcf" type="button" class="glass-btn" title="Importer un fichier vCard (.vcf) dans le répertoire Téléphone">📂 ${t('btnImportVcf')}</button>
+        <button id="btn-import-csv" type="button" class="glass-btn" title="Importer un fichier CSV dans le répertoire Babel Echo">📄 ${t('btnImportCsv')}</button>
         <button id="btn-new-app-contact" type="button" class="glass-btn glass-btn-primary">${t('btnNewContact')}</button>
       </div>
     </div>
@@ -2116,15 +2123,19 @@ function renderSettingsView() {
 
 /* -------------------- Modals -------------------- */
 
-function openModal(html) {
-  $('#modal-card').innerHTML = html;
+function openModal(html, { wide = false } = {}) {
+  const card = $('#modal-card');
+  card.classList.toggle('modal-card-wide', Boolean(wide));
+  card.innerHTML = html;
   $('#modal-backdrop').classList.remove('hidden');
 }
 
 function closeModal() {
   closeAddressAutocomplete();
   $('#modal-backdrop').classList.add('hidden');
-  $('#modal-card').innerHTML = '';
+  const card = $('#modal-card');
+  card.classList.remove('modal-card-wide');
+  card.innerHTML = '';
 }
 
 function openSmsCustomizeModal(eventKey) {
@@ -2941,6 +2952,215 @@ function openContactEditorModal(contactId = null, { linkToEventKey = null } = {}
   };
 }
 
+function openCsvImportModal(rawText, fileName = 'contacts.csv') {
+  let parsed = parseCsvTable(rawText);
+  if (!parsed.rows.length) {
+    showToast('Le fichier CSV est vide ou illisible.');
+    return;
+  }
+
+  let delimiter = parsed.delimiter;
+  let hasHeader = detectCsvHasHeader(parsed.rows);
+  let mapping = detectCsvColumnMapping(parsed.rows, hasHeader);
+  let duplicateMode = 'update'; // update | skip | add
+
+  const fieldDefs = [
+    { key: 'prenom', label: 'Prénom' },
+    { key: 'nom', label: 'Nom' },
+    { key: 'fullName', label: 'Nom complet (si 1 colonne)' },
+    { key: 'phone', label: 'Téléphone mobile' },
+    { key: 'civilite', label: 'Civilité' },
+    { key: 'email', label: 'Email' },
+    { key: 'note', label: 'Note' }
+  ];
+
+  const getColumnLabel = (colIdx) => {
+    const headerVal = hasHeader ? parsed.rows[0]?.[colIdx] || '' : '';
+    const sampleRow = hasHeader ? parsed.rows[1] : parsed.rows[0];
+    const sampleVal = sampleRow?.[colIdx] || '';
+    const shortSample = sampleVal.length > 24 ? `${sampleVal.slice(0, 24)}…` : sampleVal;
+    if (headerVal) {
+      return shortSample ? `Col ${colIdx + 1} · ${headerVal} (ex: ${shortSample})` : `Col ${colIdx + 1} · ${headerVal}`;
+    }
+    return shortSample ? `Col ${colIdx + 1} (ex: ${shortSample})` : `Col ${colIdx + 1}`;
+  };
+
+  const renderModalContent = () => {
+    const built = buildAppContactsFromCsv({
+      rows: parsed.rows,
+      hasHeader,
+      mapping,
+      defaultCountryCode: app.settings.defaultCountryCode
+    });
+    const previewContacts = built.contacts.slice(0, 5);
+    const totalDataRows = built.totalRows;
+
+    openModal(
+      `
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">📄 Importer un CSV dans le répertoire Babel Echo</h3>
+          <p class="modal-sub">
+            <strong>${escapeHtml(fileName)}</strong> · ${totalDataRows} ligne(s) de données · ${parsed.columnCount} colonne(s) détectée(s).
+          </p>
+        </div>
+        <button type="button" class="icon-btn" id="btn-modal-close">✕</button>
+      </div>
+
+      <div class="csv-options-bar">
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;">
+          <span>Séparateur :</span>
+          <select id="csv-delimiter" class="glass-select" style="width:auto;padding:5px 9px;font-size:12.5px;">
+            <option value=";" ${delimiter === ';' ? 'selected' : ''}>Point-virgule ( ; )</option>
+            <option value="," ${delimiter === ',' ? 'selected' : ''}>Virgule ( , )</option>
+            <option value="\t" ${delimiter === '\t' ? 'selected' : ''}>Tabulation ( Tab )</option>
+          </select>
+        </label>
+
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer;">
+          <input id="csv-has-header" type="checkbox" ${hasHeader ? 'checked' : ''} />
+          <span>1ère ligne = en-têtes</span>
+        </label>
+
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;">
+          <span>Doublons :</span>
+          <select id="csv-dup-mode" class="glass-select" style="width:auto;padding:5px 9px;font-size:12.5px;">
+            <option value="update" ${duplicateMode === 'update' ? 'selected' : ''}>Mettre à jour</option>
+            <option value="skip" ${duplicateMode === 'skip' ? 'selected' : ''}>Ignorer</option>
+            <option value="add" ${duplicateMode === 'add' ? 'selected' : ''}>Tout ajouter</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="field-col">
+        <span style="font-weight:600;color:var(--text-muted);">Correspondance des colonnes (détection automatique)</span>
+        <div class="csv-map-grid">
+          ${fieldDefs
+            .map(
+              (f) => `
+            <label class="field-col">
+              <span>${escapeHtml(f.label)}</span>
+              <select class="glass-select" data-csv-map="${f.key}" style="padding:7px 9px;font-size:12.5px;">
+                <option value="-1" ${mapping[f.key] === -1 ? 'selected' : ''}>— Ignorer —</option>
+                ${Array.from({ length: parsed.columnCount }, (_, idx) => idx)
+                  .map(
+                    (idx) =>
+                      `<option value="${idx}" ${mapping[f.key] === idx ? 'selected' : ''}>${escapeHtml(getColumnLabel(idx))}</option>`
+                  )
+                  .join('')}
+              </select>
+            </label>`
+            )
+            .join('')}
+        </div>
+      </div>
+
+      <div class="field-col">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <span style="font-weight:600;color:var(--text-muted);">Aperçu (${previewContacts.length} sur ${built.contacts.length} contact(s) prêt(s))</span>
+          <span style="font-size:12px;color:var(--text-dim);">
+            ${built.skipped > 0 ? `${built.skipped} ligne(s) vide(s)/invalide(s) ignorée(s)` : 'Synchronisé Windows & Android via votre Drive actif'}
+          </span>
+        </div>
+        ${
+          !previewContacts.length
+            ? `<div class="csv-preview-wrap" style="padding:14px;text-align:center;font-size:12.5px;color:var(--text-muted);">Aucun contact détecté avec cette correspondance. Sélectionnez au moins une colonne Nom/Prénom ou Téléphone.</div>`
+            : `
+          <div class="csv-preview-wrap">
+            <table class="csv-preview-table">
+              <thead>
+                <tr>
+                  <th>Contact</th>
+                  <th>Téléphone</th>
+                  <th>Email</th>
+                  <th>Note</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${previewContacts
+                  .map(
+                    (c) => `
+                  <tr>
+                    <td><strong>${escapeHtml(getContactDisplayName(c))}</strong></td>
+                    <td class="mono">${escapeHtml(c.phone ? formatPhoneDisplay(c.phone) : '—')}</td>
+                    <td>${escapeHtml(c.email || '—')}</td>
+                    <td>${escapeHtml(c.note || '—')}</td>
+                  </tr>`
+                  )
+                  .join('')}
+              </tbody>
+            </table>
+          </div>`
+        }
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="glass-btn" id="btn-modal-cancel">${t('cancel')}</button>
+        <button type="button" class="glass-btn glass-btn-primary" id="btn-csv-confirm" ${!built.contacts.length ? 'disabled' : ''}>
+          ✦ Importer ${built.contacts.length} contact(s) dans Babel Echo
+        </button>
+      </div>
+    `,
+      { wide: true }
+    );
+
+    $('#btn-modal-close').onclick = closeModal;
+    $('#btn-modal-cancel').onclick = closeModal;
+
+    $('#csv-delimiter').onchange = (e) => {
+      delimiter = e.target.value;
+      parsed = parseCsvTable(rawText, delimiter);
+      hasHeader = detectCsvHasHeader(parsed.rows);
+      mapping = detectCsvColumnMapping(parsed.rows, hasHeader);
+      renderModalContent();
+    };
+
+    $('#csv-has-header').onchange = (e) => {
+      hasHeader = e.target.checked;
+      mapping = detectCsvColumnMapping(parsed.rows, hasHeader);
+      renderModalContent();
+    };
+
+    $('#csv-dup-mode').onchange = (e) => {
+      duplicateMode = e.target.value;
+    };
+
+    $$('[data-csv-map]').forEach((sel) => {
+      sel.onchange = () => {
+        mapping[sel.dataset.csvMap] = Number(sel.value);
+        renderModalContent();
+      };
+    });
+
+    const confirmBtn = $('#btn-csv-confirm');
+    if (confirmBtn) {
+      confirmBtn.onclick = async () => {
+        if (!built.contacts.length) return;
+        const { merged, addedCount, updatedCount, skippedDuplicates } = mergeImportedAppContacts(
+          app.store.appContacts || [],
+          built.contacts,
+          {
+            duplicateMode,
+            defaultCountryCode: app.settings.defaultCountryCode
+          }
+        );
+        app.store.appContacts = merged;
+        app.contactSourceFilter = 'app';
+        await saveStore();
+        closeModal();
+        const parts = [];
+        if (addedCount) parts.push(`${addedCount} ajouté(s)`);
+        if (updatedCount) parts.push(`${updatedCount} mis à jour`);
+        if (skippedDuplicates) parts.push(`${skippedDuplicates} doublon(s) ignoré(s)`);
+        showToast(`Répertoire Babel Echo : ${parts.join(', ') || 'aucune modification'} ✓`);
+        renderApp();
+      };
+    }
+  };
+
+  renderModalContent();
+}
+
 /* -------------------- Lock Screen (Biometrics + PIN) -------------------- */
 
 function showLockScreen() {
@@ -3201,6 +3421,9 @@ function bindActiveViewEvents() {
 
   const importVcfBtn = $('#btn-import-vcf');
   if (importVcfBtn) importVcfBtn.onclick = () => $('#inp-import-vcf').click();
+
+  const importCsvBtn = $('#btn-import-csv');
+  if (importCsvBtn) importCsvBtn.onclick = () => $('#inp-import-csv').click();
 
   $$('[data-rdv-from-contact]').forEach((btn) => {
     btn.onclick = () => openNewAppointmentModal(btn.dataset.rdvFromContact);
@@ -3984,6 +4207,22 @@ function bindGlobalEvents() {
       renderApp();
     };
     reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  $('#inp-import-csv').onchange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const text = decodeCsvBuffer(reader.result);
+        openCsvImportModal(text, file.name);
+      } catch {
+        showToast('Impossible de lire ce fichier CSV');
+      }
+    };
+    reader.readAsArrayBuffer(file);
     e.target.value = '';
   };
 

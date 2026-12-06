@@ -49,6 +49,7 @@ export const fr = {
   btnNewContact: '+ Contact Babel Echo',
   btnImportPhone: 'Importer téléphone',
   btnImportVcf: 'Importer .vcf',
+  btnImportCsv: 'Importer .csv',
   sourceAll: 'Tous',
   sourceGoogle: 'Google',
   sourcePhone: 'Téléphone',
