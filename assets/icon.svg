@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="babel-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b132b"/>
+      <stop offset="50%" stop-color="#1e3a8a"/>
+      <stop offset="100%" stop-color="#0d9488"/>
+    </linearGradient>
+    <linearGradient id="babel-rim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.68)"/>
+      <stop offset="50%" stop-color="rgba(125,211,252,0.35)"/>
+      <stop offset="100%" stop-color="rgba(196,181,253,0.55)"/>
+    </linearGradient>
+    <linearGradient id="echo-bubble" x1="15%" y1="10%" x2="88%" y2="92%">
+      <stop offset="0%" stop-color="#7dd3fc"/>
+      <stop offset="52%" stop-color="#0ea5e9"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <clipPath id="babel-hex-clip">
+      <path d="M224 38 Q256 20 288 38 L442 126 Q474 144 474 180 L474 332 Q474 368 442 386 L288 474 Q256 492 224 474 L70 386 Q38 368 38 332 L38 180 Q38 144 70 126 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- Common Babel Underlay (soft hexagon Liquid Glass) -->
+  <g id="babel-underlay">
+    <g clip-path="url(#babel-hex-clip)">
+      <path d="M224 38 Q256 20 288 38 L442 126 Q474 144 474 180 L474 332 Q474 368 442 386 L288 474 Q256 492 224 474 L70 386 Q38 368 38 332 L38 180 Q38 144 70 126 Z" fill="url(#babel-bg)"/>
+      <circle cx="135" cy="130" r="145" fill="#38bdf8" opacity="0.34"/>
+      <circle cx="385" cy="390" r="155" fill="#a855f7" opacity="0.32"/>
+      <path d="M230 74 Q256 59 282 74 L412 148 Q438 163 438 192 L438 320 Q438 349 412 364 L282 438 Q256 453 230 438 L100 364 Q74 349 74 320 L74 192 Q74 163 100 148 Z" fill="rgba(255,255,255,0.09)" stroke="rgba(255,255,255,0.28)" stroke-width="5"/>
+    </g>
+    <path d="M224 38 Q256 20 288 38 L442 126 Q474 144 474 180 L474 332 Q474 368 442 386 L288 474 Q256 492 224 474 L70 386 Q38 368 38 332 L38 180 Q38 144 70 126 Z" fill="none" stroke="url(#babel-rim)" stroke-width="10"/>
+  </g>
+
+  <!-- Babel Echo Overlay (Echo arcs + Liquid Glass SMS bubble + reminder clock hands) -->
+  <g id="babel-echo-overlay">
+    <!-- Subtle Echo Wave Arcs -->
+    <path d="M352 178 A114 114 0 0 1 352 318" fill="none" stroke="rgba(125,211,252,0.48)" stroke-width="10" stroke-linecap="round"/>
+    <path d="M380 156 A146 146 0 0 1 380 340" fill="none" stroke="rgba(52,211,153,0.38)" stroke-width="9" stroke-linecap="round"/>
+
+    <!-- Speech Bubble -->
+    <path d="M242 146 C176 146 124 192 124 248 C124 274 135 298 154 316 L138 366 L194 345 C209 349 225 351 242 351 C308 351 360 305 360 248 C360 192 308 146 242 146 Z" fill="url(#echo-bubble)" stroke="#ffffff" stroke-width="10" stroke-linejoin="round"/>
+
+    <!-- Reminder Clock Dial & Hands inside Bubble -->
+    <circle cx="242" cy="248" r="54" fill="rgba(255,255,255,0.16)" stroke="#ffffff" stroke-width="11"/>
+    <path d="M242 214 V248 L268 263" fill="none" stroke="#ffffff" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="242" cy="248" r="7" fill="#ffffff"/>
+  </g>
+</svg>

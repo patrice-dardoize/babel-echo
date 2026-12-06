@@ -1,0 +1,3135 @@
+import { APP_CONFIG } from './config.js';
+import { isWebAuthnSupported, registerBiometric, verifyBiometric } from './auth/auth.js';
+import {
+  DEFAULT_SETTINGS,
+  DEFAULT_TEMPLATES,
+  createEmptyStore,
+  kvGet,
+  kvSet
+} from './core/db.js';
+import { hashPin, verifyPinHash } from './core/crypto.js';
+import { renderQrSvg } from './core/qr.js';
+import {
+  formatPhoneDisplay,
+  getContactDisplayName,
+  isContactPickerSupported,
+  mergeContactsByPriority,
+  normalizePhone,
+  normalizeText,
+  parseVCard,
+  pickPhoneContacts
+} from './core/contacts.js';
+import { matchEventToContact } from './core/matcher.js';
+import {
+  DYNAMIC_TAGS,
+  analyzeSmsLength,
+  buildSmsUri,
+  buildWhatsAppUrl,
+  escapeHtml,
+  pickAutoTemplate,
+  renderTemplateText
+} from './core/templates.js';
+import { buildDemoDataset } from './core/demoData.js';
+import {
+  connectGoogle,
+  disconnectGoogle,
+  getGoogleSession,
+  restoreGoogleSession
+} from './services/googleAuth.js';
+import {
+  createGoogleCalendarEvent,
+  createNamedGoogleCalendar,
+  ensureDedicatedCalendar,
+  fetchUpcomingGoogleEvents,
+  listGoogleCalendars
+} from './services/googleCalendar.js';
+import { fetchGoogleContacts } from './services/googleContacts.js';
+import {
+  mergeSyncedPayloads,
+  readEchoStateFromDrive,
+  writeEchoStateToDrive
+} from './services/googleDriveSync.js';
+import { getLang, setLang, t } from './i18n/index.js';
+
+const KV_SETTINGS = 'settings';
+const KV_STORE = 'store';
+const BING_CACHE_KEY = 'be_bing_daily';
+
+const WALLPAPERS = [
+  { id: 'wp-aurora', key: 'aurora', cls: 'wp-aurora' },
+  { id: 'wp-ocean', key: 'ocean', cls: 'wp-ocean' },
+  { id: 'wp-sunset', key: 'sunset', cls: 'wp-sunset' },
+  { id: 'wp-forest', key: 'forest', cls: 'wp-forest' },
+  { id: 'wp-amethyst', key: 'amethyst', cls: 'wp-amethyst' },
+  { id: 'wp-obsidian', key: 'obsidian', cls: 'wp-obsidian' },
+  { id: 'wp-spring', key: 'spring', cls: 'wp-spring' },
+  { id: 'wp-summer', key: 'summer', cls: 'wp-summer' },
+  { id: 'wp-autumn', key: 'autumn', cls: 'wp-autumn' },
+  { id: 'wp-winter', key: 'winter', cls: 'wp-winter' },
+  { id: 'wp-starry', key: 'starry', cls: 'wp-starry' },
+  { id: 'wp-bing', key: 'bing', cls: 'wp-bing' }
+];
+
+function getSettingsTopics() {
+  return [
+    { id: 'google', icon: '☁️', label: t('settingsNavGoogle') },
+    { id: 'calendar', icon: '📅', label: t('settingsNavCalendar') },
+    { id: 'matching', icon: '🔗', label: t('settingsNavMatching') },
+    { id: 'appearance', icon: '🎨', label: t('settingsNavAppearance') },
+    { id: 'storage', icon: '💾', label: t('settingsNavStorage') },
+    { id: 'install', icon: '📲', label: t('settingsNavInstall') },
+    { id: 'security', icon: '🛡', label: t('settingsNavSecurity') },
+    { id: 'about', icon: 'ℹ', label: t('settingsNavAbout') }
+  ];
+}
+
+const app = {
+  settings: { ...DEFAULT_SETTINGS },
+  store: createEmptyStore(),
+  nav: 'relances', // relances | agenda | contacts | templates | settings
+  settingsTab: 'google', // google | matching | appearance | storage | security | about
+  openDropdown: null, // 'theme' | 'lang' | 'accent' | null
+  bingImageUrl: null,
+  filterStatus: 'all', // all | to_prepare | prepared | verify | sent
+  search: '',
+  contactSourceFilter: 'all', // all | google | phone | app
+  contactSearch: '',
+  activeTemplateId: null,
+  syncing: false,
+  lastSyncAt: null,
+  deferredInstallPrompt: null,
+  pinBuffer: ''
+};
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+/* -------------------- Persistence & Drive Sync -------------------- */
+
+async function saveSettings() {
+  await kvSet(KV_SETTINGS, app.settings);
+}
+
+let driveSaveTimer = null;
+async function saveStore({ pushDrive = true } = {}) {
+  app.store.updatedAt = Date.now();
+  await kvSet(KV_STORE, app.store);
+
+  if (pushDrive && app.settings.driveSyncEnabled && !app.settings.demoMode && getGoogleSession().connected) {
+    clearTimeout(driveSaveTimer);
+    driveSaveTimer = setTimeout(() => {
+      pushStateToDriveSilent();
+    }, 900);
+  }
+}
+
+function buildDrivePayload() {
+  return {
+    version: 1,
+    updatedAt: app.store.updatedAt || Date.now(),
+    appContacts: app.store.appContacts || [],
+    phoneContacts: app.store.phoneContacts || [],
+    templates: app.store.templates || [],
+    templatesUpdatedAt: app.store.templatesUpdatedAt || Date.now(),
+    eventContactLinks: app.store.eventContactLinks || {},
+    learnedAliases: app.store.learnedAliases || {},
+    reminderStates: app.store.reminderStates || {},
+    sharedPrefs: {
+      signature: app.settings.signature || '',
+      defaultAddress: app.settings.defaultAddress || '',
+      defaultCountryCode: app.settings.defaultCountryCode || '+33',
+      sourcePriority: app.settings.sourcePriority || ['app', 'google', 'phone'],
+      updatedAt: Date.now()
+    }
+  };
+}
+
+async function pushStateToDriveSilent() {
+  if (!getGoogleSession().connected || !app.settings.driveSyncEnabled || app.settings.demoMode) return;
+  try {
+    await writeEchoStateToDrive(buildDrivePayload());
+  } catch (err) {
+    console.warn('Drive background sync failed:', err);
+  }
+}
+
+/* -------------------- Theme, Wallpaper & Bing Daily Image (Babel Flickr port) -------------------- */
+
+function getLocalDateKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+async function fetchBingDailyImage(force = false) {
+  const today = getLocalDateKey();
+  const cached = await kvGet(BING_CACHE_KEY, null);
+  if (cached?.url) app.bingImageUrl = cached.url;
+  if (!force && cached?.date === today && cached?.url) return cached.url;
+  if (!navigator.onLine) return cached?.url || null;
+
+  const mkt = getLang() === 'fr' ? 'fr-FR' : 'en-US';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(`https://bing.biturl.top/?resolution=1920&format=json&index=0&mkt=${mkt}`, {
+      signal: controller.signal
+    });
+    if (!res.ok) throw new Error('Bing unavailable');
+    const data = await res.json();
+    if (data?.url) {
+      app.bingImageUrl = data.url;
+      await kvSet(BING_CACHE_KEY, { date: today, url: data.url });
+      return data.url;
+    }
+  } catch {
+    const fallbackUrl = `https://bing.biturl.top/?resolution=1920&format=image&index=0&mkt=${mkt}&d=${today}`;
+    app.bingImageUrl = cached?.url || fallbackUrl;
+    return app.bingImageUrl;
+  } finally {
+    clearTimeout(timer);
+  }
+  return cached?.url || null;
+}
+
+function applyThemeAndAppearance() {
+  const root = document.documentElement;
+  let theme = app.settings.theme || 'auto';
+  if (theme === 'auto') {
+    theme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  }
+  root.setAttribute('data-theme', theme);
+  root.setAttribute('data-accent', app.settings.accent || 'emerald');
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.setAttribute('content', theme === 'light' ? '#e2e8f0' : '#0f172a');
+
+  const backdrop = $('#app-backdrop');
+  WALLPAPERS.forEach((w) => backdrop.classList.remove(w.cls));
+
+  if (app.settings.customWallpaper) {
+    backdrop.style.backgroundImage = `url("${app.settings.customWallpaper}")`;
+  } else {
+    const wp = app.settings.wallpaper || 'wp-aurora';
+    if (wp === 'wp-bing') {
+      backdrop.classList.add('wp-bing');
+      backdrop.style.backgroundImage = app.bingImageUrl ? `url("${app.bingImageUrl}")` : '';
+      fetchBingDailyImage().then((url) => {
+        if (url && !app.settings.customWallpaper && app.settings.wallpaper === 'wp-bing') {
+          backdrop.style.backgroundImage = `url("${url}")`;
+        }
+        const bingTile = document.querySelector('.wp-tile[data-wp="wp-bing"]');
+        if (url && bingTile) {
+          bingTile.style.backgroundImage = `url("${url}")`;
+        }
+      });
+    } else {
+      backdrop.style.backgroundImage = '';
+      backdrop.classList.add(wp);
+    }
+  }
+
+  const leftNav = $('#left-nav');
+  if (leftNav) {
+    leftNav.classList.toggle('collapsed', Boolean(app.settings.navCollapsed));
+    const btnCol = $('#btn-nav-collapse');
+    if (btnCol) btnCol.textContent = app.settings.navCollapsed ? '»' : '«';
+  }
+}
+
+let toastTimer = null;
+function showToast(msg) {
+  const el = $('#toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
+}
+
+/* -------------------- Derived Domain Data -------------------- */
+
+function getMergedContacts() {
+  return mergeContactsByPriority(
+    {
+      appContacts: app.store.appContacts || [],
+      googleContacts: app.store.googleContactsCache || [],
+      phoneContacts: app.store.phoneContacts || []
+    },
+    app.settings.sourcePriority || ['app', 'google', 'phone'],
+    app.settings.defaultCountryCode || '+33'
+  );
+}
+
+function getAllCalendars() {
+  return app.store.calendarsCache || [];
+}
+
+function getActiveCalendarIds() {
+  const cals = getAllCalendars();
+  if (app.settings.selectedCalendarIds?.length) {
+    return new Set(app.settings.selectedCalendarIds);
+  }
+  return new Set(cals.map((c) => c.id));
+}
+
+function getRawEvents() {
+  const google = app.store.googleEventsCache || [];
+  const local = app.store.localEvents || [];
+  const combined = app.settings.demoMode ? [...local] : [...google, ...local];
+  const activeCalIds = getActiveCalendarIds();
+
+  return combined
+    .filter((ev) => !activeCalIds.size || !ev.calendarId || activeCalIds.has(ev.calendarId))
+    .sort((a, b) => new Date(a.start) - new Date(b.start));
+}
+
+function isEventInHorizon(ev, horizon) {
+  const now = new Date();
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
+  const startTomorrow = new Date(startToday.getTime() + 86400000);
+  const evDate = new Date(ev.start);
+
+  if (horizon === 'today') {
+    return evDate >= startToday && evDate < startTomorrow;
+  }
+  if (horizon === 'tomorrow') {
+    const endTomorrow = new Date(startTomorrow.getTime() + 86400000);
+    return evDate >= startTomorrow && evDate < endTomorrow;
+  }
+  const daysMap = { '3days': 3, week: 7, '14days': 14 };
+  const days = daysMap[horizon] || 7;
+  const endRange = new Date(startToday.getTime() + (days + 1) * 86400000);
+  return evDate >= startToday && evDate < endRange;
+}
+
+function getEnrichedEvents({ respectHorizon = true } = {}) {
+  const contacts = getMergedContacts();
+  const templates = app.store.templates?.length ? app.store.templates : DEFAULT_TEMPLATES;
+  const lang = getLang();
+
+  return getRawEvents()
+    .filter((ev) => !respectHorizon || isEventInHorizon(ev, app.settings.horizon))
+    .map((ev) => {
+      const match = matchEventToContact(ev, contacts, {
+        eventContactLinks: app.store.eventContactLinks || {},
+        learnedAliases: app.store.learnedAliases || {},
+        defaultCountryCode: app.settings.defaultCountryCode || '+33'
+      });
+
+      const rState = app.store.reminderStates?.[ev.key] || {};
+      const autoTpl = pickAutoTemplate(ev, match.contact, templates);
+      const selectedTpl =
+        templates.find((tpl) => tpl.id === rState.templateId) || autoTpl || templates[0];
+
+      const hasCustom = typeof rState.customBody === 'string' && rState.customBody.trim().length > 0;
+      const bodyPlain = hasCustom
+        ? rState.customBody
+        : renderTemplateText(selectedTpl.body, ev, match.contact, app.settings, { highlight: false, lang });
+      const bodyHtml = hasCustom
+        ? escapeHtml(rState.customBody)
+        : renderTemplateText(selectedTpl.body, ev, match.contact, app.settings, { highlight: true, lang });
+
+      return {
+        event: ev,
+        match,
+        contact: match.contact,
+        template: selectedTpl,
+        status: rState.status || 'to_prepare', // to_prepare | prepared | sent
+        channel: rState.channel || '',
+        sentAt: rState.sentAt || null,
+        hasCustomBody: hasCustom,
+        bodyPlain,
+        bodyHtml
+      };
+    });
+}
+
+function formatDayBadge(iso) {
+  const d = new Date(iso);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const target = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const diffDays = Math.round((target - today) / 86400000);
+  const timeStr = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(d);
+
+  let dayPart = '';
+  if (diffDays === 0) dayPart = getLang() === 'en' ? 'Today' : "Aujourd'hui";
+  else if (diffDays === 1) dayPart = getLang() === 'en' ? 'Tomorrow' : 'Demain';
+  else {
+    dayPart = new Intl.DateTimeFormat(getLang() === 'en' ? 'en-GB' : 'fr-FR', {
+      weekday: 'short',
+      day: '2-digit',
+      month: '2-digit'
+    }).format(d);
+  }
+  return `${dayPart} · ${timeStr}`;
+}
+
+function renderSourcePill(source) {
+  if (source === 'google') return `<span class="source-pill google">🔵 ${t('sourceGoogle')}</span>`;
+  if (source === 'phone') return `<span class="source-pill phone">📱 ${t('sourcePhone')}</span>`;
+  return `<span class="source-pill app">✦ ${t('sourceApp')}</span>`;
+}
+
+/* -------------------- Google Full Synchronization -------------------- */
+
+async function syncAllWithGoogle({ interactive = false } = {}) {
+  if (app.syncing) return;
+  const session = getGoogleSession();
+  if (!session.connected && !interactive) {
+    if (app.settings.demoMode) {
+      showToast('Mode démo actif — connectez Google pour synchroniser vos vraies données.');
+    }
+    return;
+  }
+
+  app.syncing = true;
+  $('#sync-svg')?.classList.add('spin');
+
+  try {
+    if (interactive || !session.connected) {
+      await connectGoogle(app.settings.googleClientId || APP_CONFIG.googleClientId, {
+        interactive: true,
+        forceSelectAccount: !session.knownEmail
+      });
+    }
+
+    // Leaving demo mode cleanly when connecting Google for the first time
+    if (app.settings.demoMode) {
+      app.settings.demoMode = false;
+      app.store = createEmptyStore();
+    }
+
+    // 1. Pull & merge Drive AppData (shared between Windows & Android)
+    if (app.settings.driveSyncEnabled) {
+      try {
+        const remote = await readEchoStateFromDrive();
+        if (remote) {
+          const merged = mergeSyncedPayloads(buildDrivePayload(), remote);
+          app.store.appContacts = merged.appContacts || [];
+          app.store.phoneContacts = merged.phoneContacts || [];
+          if (merged.templates?.length) app.store.templates = merged.templates;
+          app.store.templatesUpdatedAt = merged.templatesUpdatedAt || Date.now();
+          app.store.eventContactLinks = merged.eventContactLinks || {};
+          app.store.learnedAliases = merged.learnedAliases || {};
+          app.store.reminderStates = merged.reminderStates || {};
+          if (merged.sharedPrefs) {
+            if (!app.settings.signature && merged.sharedPrefs.signature) {
+              app.settings.signature = merged.sharedPrefs.signature;
+            }
+            if (!app.settings.defaultAddress && merged.sharedPrefs.defaultAddress) {
+              app.settings.defaultAddress = merged.sharedPrefs.defaultAddress;
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('Drive read warning:', err);
+      }
+    }
+
+    // 2. Fetch Google Calendars & ensure dedicated "Babel Echo" calendar exists
+    let calendars = await listGoogleCalendars();
+    let dedicated = calendars.find((c) => c.isDedicated && c.writable);
+    if (!dedicated) {
+      dedicated = await ensureDedicatedCalendar(calendars);
+      calendars = [dedicated, ...calendars];
+    }
+    app.settings.dedicatedCalendarId = dedicated.id;
+    app.store.calendarsCache = calendars;
+
+    if (!app.settings.selectedCalendarIds?.length) {
+      const defaults = calendars
+        .filter((c) => c.isDedicated || c.primary)
+        .map((c) => c.id);
+      app.settings.selectedCalendarIds = defaults.length ? defaults : [dedicated.id];
+    }
+
+    // 3. Fetch upcoming events across selected calendars (15 days)
+    const activeCals = calendars.filter((c) => app.settings.selectedCalendarIds.includes(c.id));
+    app.store.googleEventsCache = await fetchUpcomingGoogleEvents(activeCals, { daysAhead: 16 });
+
+    // 4. Fetch Google Contacts
+    try {
+      app.store.googleContactsCache = await fetchGoogleContacts(app.settings.defaultCountryCode);
+    } catch (err) {
+      console.warn('Google Contacts fetch warning:', err);
+    }
+
+    // 5. Push merged state back to Drive
+    if (app.settings.driveSyncEnabled) {
+      try {
+        await writeEchoStateToDrive(buildDrivePayload());
+      } catch (err) {
+        console.warn('Drive write warning:', err);
+      }
+    }
+
+    app.lastSyncAt = Date.now();
+    await saveSettings();
+    await saveStore({ pushDrive: false });
+    showToast('Calendriers, contacts et relances synchronisés avec Google ✓');
+  } catch (err) {
+    console.error(err);
+    showToast(`Erreur synchro Google : ${err.message}`);
+  } finally {
+    app.syncing = false;
+    $('#sync-svg')?.classList.remove('spin');
+    renderApp();
+  }
+}
+
+/* -------------------- Rendering Shell & Navigation -------------------- */
+
+function renderShellChrome() {
+  $('#brand-title').textContent = t('appTitle');
+  $('#brand-subtitle').textContent = t('appSubtitle');
+  $('#lbl-nav-title').textContent = t('navTitle');
+  $('#lbl-top-new-rdv').textContent = t('btnNewRdvShort');
+  $('#lbl-sidebar-lang').textContent = getLang().toUpperCase();
+  $('#lbl-sidebar-device').textContent = /Android/i.test(navigator.userAgent) ? 'Android PWA' : 'Windows / Web';
+
+  // Horizon selector labels
+  const selH = $('#sel-horizon');
+  selH.options[0].textContent = t('horizonToday');
+  selH.options[1].textContent = t('horizonTomorrow');
+  selH.options[2].textContent = t('horizon3Days');
+  selH.options[3].textContent = t('horizonWeek');
+  selH.options[4].textContent = t('horizon14Days');
+  selH.value = app.settings.horizon;
+
+  // Status pill & Demo banner
+  const session = getGoogleSession();
+  const pill = $('#status-pill');
+  const pillText = $('#status-pill-text');
+  const demoBanner = $('#demo-banner');
+
+  if (app.settings.demoMode) {
+    pill.className = 'status-pill warn hide-mobile';
+    pillText.textContent = t('statusDemo');
+    demoBanner.classList.remove('hidden');
+    $('#lbl-demo-banner').textContent = t('demoBannerText');
+    $('#btn-demo-connect-google').textContent = t('demoBannerBtn');
+  } else if (session.connected) {
+    pill.className = 'status-pill ok hide-mobile';
+    pillText.textContent = session.email || t('statusGoogleConnected');
+    demoBanner.classList.add('hidden');
+  } else {
+    pill.className = 'status-pill warn hide-mobile';
+    pillText.textContent = t('statusOffline');
+    demoBanner.classList.add('hidden');
+  }
+
+  // Compute badges
+  const enriched = getEnrichedEvents({ respectHorizon: true });
+  const todoCount = enriched.filter((e) => e.status !== 'sent').length;
+  const contactsCount = getMergedContacts().length;
+  const tplCount = (app.store.templates || DEFAULT_TEMPLATES).length;
+
+  const primaryItems = [
+    { id: 'relances', icon: '💬', label: t('navRelances'), badge: todoCount },
+    { id: 'agenda', icon: '📅', label: t('navAgenda'), badge: enriched.length },
+    { id: 'contacts', icon: '👥', label: t('navContacts'), badge: contactsCount },
+    { id: 'templates', icon: '📝', label: t('navTemplates'), badge: tplCount }
+  ];
+
+  $('#nav-items-primary').innerHTML = primaryItems
+    .map(
+      (item) => `
+      <button type="button" class="nav-item ${app.nav === item.id ? 'active' : ''}" data-nav="${item.id}" title="${escapeHtml(item.label)}">
+        <span class="nav-icon">${item.icon}</span>
+        <span class="nav-label">${escapeHtml(item.label)}</span>
+        <span class="nav-badge">${item.badge}</span>
+      </button>`
+    )
+    .join('');
+
+  const settingsTopics = getSettingsTopics();
+  const settingsOpen = app.settings.settingsMenuOpen !== false;
+
+  $('#nav-items-bottom').innerHTML = `
+    <button type="button" class="sidebar-section-toggle" id="btn-toggle-settings-group" aria-expanded="${settingsOpen}">
+      <span>${settingsOpen ? '▾' : '▸'}</span>
+      <span>${escapeHtml(t('settingsTitle'))}</span>
+    </button>
+    <div class="nav-items ${settingsOpen || app.settings.navCollapsed ? '' : 'hidden'}">
+      ${settingsTopics
+        .map(
+          (topic) => `
+        <button type="button" class="nav-item ${app.nav === 'settings' && app.settingsTab === topic.id ? 'active' : ''}" data-stab="${topic.id}" title="${escapeHtml(topic.label)}">
+          <span class="nav-icon">${topic.icon}</span>
+          <span class="nav-label">${escapeHtml(topic.label)}</span>
+        </button>`
+        )
+        .join('')}
+    </div>
+  `;
+
+  // Sidebar active calendars mini-list
+  const activeIds = getActiveCalendarIds();
+  const activeCals = getAllCalendars().filter((c) => activeIds.has(c.id));
+  $('#sidebar-calendars').innerHTML = activeCals.length
+    ? `
+      <div class="sidebar-cal-title">Agendas actifs</div>
+      ${activeCals
+        .slice(0, 4)
+        .map(
+          (c) => `
+        <div class="sidebar-cal-item">
+          <span class="cal-dot" style="background:${escapeHtml(c.backgroundColor || '#38bdf8')}"></span>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(c.summary)}</span>
+        </div>`
+        )
+        .join('')}
+    `
+    : '';
+
+  // Mobile nav strip
+  const mobileItems = [...primaryItems, { id: 'settings', icon: '⚙️', label: t('navSettings') }];
+  $('#mobile-nav-strip').innerHTML = mobileItems
+    .map(
+      (item) => `
+      <button type="button" class="glass-btn glass-btn-sm ${app.nav === item.id ? 'glass-btn-active' : ''}" data-nav="${item.id}">
+        <span>${item.icon}</span>
+        <span>${escapeHtml(item.label)}</span>
+      </button>`
+    )
+    .join('');
+
+  $$('[data-nav]').forEach((btn) => {
+    btn.onclick = () => {
+      app.nav = btn.dataset.nav;
+      app.openDropdown = null;
+      renderApp();
+    };
+  });
+
+  $$('[data-stab]').forEach((btn) => {
+    btn.onclick = () => {
+      app.nav = 'settings';
+      app.settingsTab = btn.dataset.stab;
+      app.openDropdown = null;
+      if (app.settingsTab === 'appearance' && !app.bingImageUrl) {
+        fetchBingDailyImage().then(() => {
+          if (app.nav === 'settings' && app.settingsTab === 'appearance') renderApp();
+        });
+      }
+      renderApp();
+    };
+  });
+
+  const toggleSettingsGroup = $('#btn-toggle-settings-group');
+  if (toggleSettingsGroup) {
+    toggleSettingsGroup.onclick = async () => {
+      app.settings.settingsMenuOpen = !(app.settings.settingsMenuOpen !== false);
+      await saveSettings();
+      renderShellChrome();
+    };
+  }
+}
+
+/* -------------------- View 1: Relances SMS -------------------- */
+
+function renderRelancesView() {
+  const allItems = getEnrichedEvents({ respectHorizon: true });
+  const counts = {
+    all: allItems.length,
+    to_prepare: allItems.filter((x) => x.status === 'to_prepare' && x.contact).length,
+    prepared: allItems.filter((x) => x.status === 'prepared' && x.contact).length,
+    verify: allItems.filter((x) => !x.contact).length,
+    sent: allItems.filter((x) => x.status === 'sent').length
+  };
+
+  const q = normalizeText(app.search);
+  const filtered = allItems.filter((item) => {
+    if (app.filterStatus === 'to_prepare' && !(item.status === 'to_prepare' && item.contact)) return false;
+    if (app.filterStatus === 'prepared' && !(item.status === 'prepared' && item.contact)) return false;
+    if (app.filterStatus === 'verify' && item.contact) return false;
+    if (app.filterStatus === 'sent' && item.status !== 'sent') return false;
+
+    if (q) {
+      const hay = normalizeText(
+        `${item.event.title} ${item.event.location} ${item.contact ? getContactDisplayName(item.contact) + ' ' + item.contact.phone : ''}`
+      );
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const templates = app.store.templates?.length ? app.store.templates : DEFAULT_TEMPLATES;
+  const viewMode = app.settings.viewMode || 'cards';
+
+  return `
+    <!-- KPI Strip -->
+    <div class="kpi-grid">
+      <div class="glass-card kpi-card">
+        <span class="kpi-label">${t('kpiUpcoming')}</span>
+        <span class="kpi-val">${counts.all}</span>
+      </div>
+      <div class="glass-card kpi-card">
+        <span class="kpi-label">${t('kpiToPrepare')}</span>
+        <span class="kpi-val">${counts.to_prepare}</span>
+      </div>
+      <div class="glass-card kpi-card">
+        <span class="kpi-label">${t('kpiPrepared')}</span>
+        <span class="kpi-val cyan">${counts.prepared}</span>
+      </div>
+      <div class="glass-card kpi-card">
+        <span class="kpi-label">${t('kpiVerify')}</span>
+        <span class="kpi-val amber">${counts.verify}</span>
+      </div>
+      <div class="glass-card kpi-card">
+        <span class="kpi-label">${t('kpiSent')}</span>
+        <span class="kpi-val emerald">${counts.sent}</span>
+      </div>
+    </div>
+
+    <!-- Toolbar -->
+    <div class="glass-panel toolbar">
+      <div class="toolbar-group">
+        <button type="button" class="glass-btn glass-btn-sm ${app.filterStatus === 'all' ? 'glass-btn-active' : ''}" data-rfilter="all">${t('filterAll')} (${counts.all})</button>
+        <button type="button" class="glass-btn glass-btn-sm ${app.filterStatus === 'to_prepare' ? 'glass-btn-active' : ''}" data-rfilter="to_prepare">${t('filterToPrepare')} (${counts.to_prepare})</button>
+        <button type="button" class="glass-btn glass-btn-sm ${app.filterStatus === 'prepared' ? 'glass-btn-active' : ''}" data-rfilter="prepared">${t('filterPrepared')} (${counts.prepared})</button>
+        <button type="button" class="glass-btn glass-btn-sm ${app.filterStatus === 'verify' ? 'glass-btn-active' : ''}" data-rfilter="verify">${t('filterVerify')} (${counts.verify})</button>
+        <button type="button" class="glass-btn glass-btn-sm ${app.filterStatus === 'sent' ? 'glass-btn-active' : ''}" data-rfilter="sent">${t('filterSent')} (${counts.sent})</button>
+      </div>
+
+      <div class="toolbar-group">
+        <input id="inp-relance-search" type="search" class="glass-input search-input" value="${escapeHtml(app.search)}" placeholder="${escapeHtml(t('searchPlaceholder'))}" />
+
+        ${
+          counts.to_prepare > 0
+            ? `<button id="btn-batch-prepare" type="button" class="glass-btn glass-btn-sm glass-btn-primary">✓ ${t('prepareAllReady')} (${counts.to_prepare})</button>`
+            : ''
+        }
+
+        <div class="view-switcher hide-mobile">
+          <button type="button" class="view-btn ${viewMode === 'cards' ? 'active' : ''}" data-viewmode="cards" title="${t('viewCards')}">▦</button>
+          <button type="button" class="view-btn ${viewMode === 'list' ? 'active' : ''}" data-viewmode="list" title="${t('viewList')}">☰</button>
+          <button type="button" class="view-btn ${viewMode === 'compact' ? 'active' : ''}" data-viewmode="compact" title="${t('viewCompact')}">≡</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Reminder Cards / List -->
+    <div class="relances-grid-${viewMode}">
+      ${
+        !filtered.length
+          ? `<div class="glass-panel" style="padding:36px;text-align:center;color:var(--text-muted);">${t('noAppointments')}</div>`
+          : filtered
+              .map((item) => {
+                const { event, match, contact, template, status, channel, bodyHtml } = item;
+                const badgeHtml =
+                  status === 'sent'
+                    ? `<span class="state-badge sent">✓ Envoyé${channel ? ` (${channel === 'whatsapp' ? 'WA' : 'SMS'})` : ''}</span>`
+                    : !contact
+                      ? `<span class="state-badge warn">⚠ À associer</span>`
+                      : status === 'prepared'
+                        ? `<span class="state-badge prepared">✓ ${t('btnPreparedBadge')}</span>`
+                        : `<span class="state-badge to_prepare">${t('filterToPrepare')}</span>`;
+
+                if (viewMode === 'compact') {
+                  return `
+                    <div class="glass-card glass-card-hover compact-row ${status === 'sent' ? 'is-sent' : ''}">
+                      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;">
+                        <span class="time-chip">${escapeHtml(formatDayBadge(event.start))}</span>
+                        <strong>${escapeHtml(event.title)}</strong>
+                        ${contact ? `<span class="mono" style="font-size:12.5px;color:var(--text-muted);">${escapeHtml(contact.phoneDisplay)}</span> ${renderSourcePill(contact.source)}` : ''}
+                        ${badgeHtml}
+                      </div>
+                      <div class="rdv-actions-group">
+                        ${
+                          contact
+                            ? `
+                              <button type="button" class="glass-btn glass-btn-sm" data-open-sms-modal="${escapeHtml(event.key)}">✏️</button>
+                              <button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-quick-sms="${escapeHtml(event.key)}">📱 SMS</button>
+                              <button type="button" class="glass-btn glass-btn-sm glass-btn-whatsapp" data-quick-wa="${escapeHtml(event.key)}">💬 WA</button>
+                            `
+                            : `<button type="button" class="glass-btn glass-btn-sm" data-link-event="${escapeHtml(event.key)}">${t('btnLinkContact')}</button>`
+                        }
+                      </div>
+                    </div>
+                  `;
+                }
+
+                return `
+                  <article class="glass-card glass-card-hover rdv-card ${status === 'sent' ? 'is-sent' : ''}">
+                    <div class="rdv-header">
+                      <div style="min-width:0;">
+                        <div class="rdv-time-row">
+                          <span class="time-chip">${escapeHtml(formatDayBadge(event.start))}</span>
+                          <span style="color:var(--text-dim);display:inline-flex;align-items:center;gap:5px;">
+                            <span class="cal-dot" style="background:${escapeHtml(event.calendarColor || '#38bdf8')}"></span>
+                            ${escapeHtml(event.calendarName || 'Agenda')}
+                          </span>
+                        </div>
+                        <h3 class="rdv-title">${escapeHtml(event.title)}</h3>
+                        ${event.location ? `<div class="rdv-location">📍 ${escapeHtml(event.location)}</div>` : ''}
+                      </div>
+                      ${badgeHtml}
+                    </div>
+
+                    <!-- Contact Strip -->
+                    <div class="contact-strip">
+                      ${
+                        contact
+                          ? `
+                            <div class="contact-strip-info">
+                              <strong>${escapeHtml(getContactDisplayName(contact))}</strong>
+                              <span class="mono" style="color:var(--text-muted);">${escapeHtml(contact.phoneDisplay)}</span>
+                              ${renderSourcePill(contact.source)}
+                            </div>
+                            <button type="button" class="glass-btn glass-btn-sm" data-link-event="${escapeHtml(event.key)}">${t('btnChangeContact')}</button>
+                          `
+                          : `
+                            <div style="color:var(--accent-amber);font-weight:600;">
+                              ${
+                                match.status === 'ambiguous'
+                                  ? t('ambiguousWarning', { count: match.candidates.length })
+                                  : t('unmatchedWarning')
+                              }
+                            </div>
+                            <button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-link-event="${escapeHtml(event.key)}">${t('btnLinkContact')}</button>
+                          `
+                      }
+                    </div>
+
+                    <!-- SMS Preview -->
+                    <div class="sms-block">
+                      <div class="sms-block-header">
+                        <span>${item.hasCustomBody ? '✏️ Message personnalisé' : 'Aperçu du message :'}</span>
+                        <select class="glass-select" style="padding:4px 8px;font-size:12px;" data-event-tpl="${escapeHtml(event.key)}">
+                          ${templates
+                            .map(
+                              (tpl) =>
+                                `<option value="${escapeHtml(tpl.id)}" ${tpl.id === template.id ? 'selected' : ''}>${escapeHtml(tpl.name)}</option>`
+                            )
+                            .join('')}
+                        </select>
+                      </div>
+                      <div class="sms-bubble">${bodyHtml}</div>
+                    </div>
+
+                    <!-- Actions -->
+                    <div class="rdv-actions">
+                      <div class="rdv-actions-group">
+                        ${
+                          contact && status === 'to_prepare'
+                            ? `<button type="button" class="glass-btn glass-btn-sm" data-mark-prepared="${escapeHtml(event.key)}">✓ ${t('btnPrepareValidate')}</button>`
+                            : ''
+                        }
+                        <button type="button" class="glass-btn glass-btn-sm" data-toggle-sent="${escapeHtml(event.key)}">
+                          ${status === 'sent' ? `↩ ${t('btnResetStatus')}` : `✓ ${t('btnMarkSent')}`}
+                        </button>
+                        <button type="button" class="glass-btn glass-btn-sm" data-open-sms-modal="${escapeHtml(event.key)}" ${!contact ? 'disabled' : ''}>
+                          ✏️ ${t('btnEditSms')}
+                        </button>
+                      </div>
+
+                      <div class="rdv-actions-group">
+                        <button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-quick-sms="${escapeHtml(event.key)}" ${!contact ? 'disabled' : ''}>
+                          📱 ${t('btnSendSms')}
+                        </button>
+                        <button type="button" class="glass-btn glass-btn-sm glass-btn-whatsapp" data-quick-wa="${escapeHtml(event.key)}" ${!contact ? 'disabled' : ''}>
+                          💬 ${t('btnSendWhatsApp')}
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                `;
+              })
+              .join('')
+      }
+    </div>
+  `;
+}
+
+/* -------------------- View 2: Rendez-vous (Agenda & Calendars) -------------------- */
+
+function renderAgendaView() {
+  const calendars = getAllCalendars();
+  const activeIds = getActiveCalendarIds();
+  const items = getEnrichedEvents({ respectHorizon: true });
+
+  // Group by YYYY-MM-DD
+  const groups = new Map();
+  for (const item of items) {
+    const d = new Date(item.event.start);
+    const key = d.toISOString().slice(0, 10);
+    if (!groups.has(key)) {
+      const label = new Intl.DateTimeFormat(getLang() === 'en' ? 'en-GB' : 'fr-FR', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long'
+      }).format(d);
+      groups.set(key, { label, items: [] });
+    }
+    groups.get(key).items.push(item);
+  }
+
+  return `
+    <div class="glass-panel toolbar">
+      <div>
+        <h2 style="margin:0;font-size:16px;">Rendez-vous &amp; Agendas Google</h2>
+        <p style="margin:3px 0 0;font-size:12.5px;color:var(--text-muted);">
+          Combinez l'agenda dédié <strong>« ${APP_CONFIG.dedicatedCalendarName} »</strong> (visible dans Google Calendar) et vos agendas Google existants.
+        </p>
+      </div>
+      <div class="toolbar-group">
+        ${
+          getGoogleSession().connected && !app.settings.demoMode
+            ? `<button id="btn-ensure-dedicated" type="button" class="glass-btn">✦ Vérifier agenda dédié</button>`
+            : ''
+        }
+        <button id="btn-agenda-new-rdv" type="button" class="glass-btn glass-btn-primary">${t('btnNewRdv')}</button>
+      </div>
+    </div>
+
+    <div class="agenda-layout">
+      <aside class="glass-panel agenda-cal-panel">
+        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-dim);">
+          Agendas synchronisés
+        </div>
+        ${
+          calendars.length
+            ? calendars
+                .map(
+                  (cal) => `
+              <label class="cal-toggle-row">
+                <span style="display:flex;align-items:center;gap:8px;min-width:0;">
+                  <span class="cal-dot" style="background:${escapeHtml(cal.backgroundColor || '#38bdf8')}"></span>
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                    <strong>${escapeHtml(cal.summary)}</strong>
+                    ${cal.isDedicated ? '<br><small style="color:var(--accent-emerald);">Agenda dédié Babel Echo</small>' : ''}
+                  </span>
+                </span>
+                <input type="checkbox" data-toggle-cal="${escapeHtml(cal.id)}" ${activeIds.has(cal.id) ? 'checked' : ''} />
+              </label>`
+                )
+                .join('')
+            : `<p class="settings-desc">Connectez votre compte Google dans Paramètres pour lister vos agendas.</p>`
+        }
+      </aside>
+
+      <div>
+        ${
+          !groups.size
+            ? `<div class="glass-panel" style="padding:34px;text-align:center;color:var(--text-muted);">${t('noAppointments')}</div>`
+            : Array.from(groups.values())
+                .map(
+                  (g) => `
+              <section class="agenda-day-group">
+                <div class="agenda-day-header">${escapeHtml(g.label)}</div>
+                ${g.items
+                  .map(({ event, contact, status }) => {
+                    const startT = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(new Date(event.start));
+                    const endT = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(new Date(event.end));
+                    return `
+                      <div class="glass-card glass-card-hover agenda-event-row">
+                        <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+                          <div class="time-chip mono" style="text-align:center;">
+                            ${startT}<br><span style="font-size:10.5px;opacity:0.8;">${endT}</span>
+                          </div>
+                          <div style="min-width:0;">
+                            <div style="font-weight:700;font-size:14.5px;">${escapeHtml(event.title)}</div>
+                            <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
+                              ${event.location ? `📍 ${escapeHtml(event.location)} · ` : ''}${escapeHtml(event.calendarName || 'Agenda')}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div class="rdv-actions-group">
+                          ${
+                            contact
+                              ? `${renderSourcePill(contact.source)} <span style="font-size:12.5px;">${escapeHtml(getContactDisplayName(contact))}</span>`
+                              : `<button type="button" class="glass-btn glass-btn-sm" data-link-event="${escapeHtml(event.key)}">⚠ ${t('btnLinkContact')}</button>`
+                          }
+                          ${
+                            contact
+                              ? `<button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-open-sms-modal="${escapeHtml(event.key)}">💬 ${status === 'sent' ? 'Relancé ✓' : 'SMS'}</button>`
+                              : ''
+                          }
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </section>`
+                )
+                .join('')
+        }
+      </div>
+    </div>
+  `;
+}
+
+/* -------------------- View 3: Répertoires (Contacts multi-sources) -------------------- */
+
+function renderContactsView() {
+  const all = getMergedContacts();
+  const counts = {
+    all: all.length,
+    google: all.filter((c) => c.source === 'google').length,
+    phone: all.filter((c) => c.source === 'phone').length,
+    app: all.filter((c) => c.source === 'app').length
+  };
+
+  const q = normalizeText(app.contactSearch);
+  const filtered = all.filter((c) => {
+    if (app.contactSourceFilter !== 'all' && c.source !== app.contactSourceFilter) return false;
+    if (q) {
+      const hay = normalizeText(`${c.civilite} ${c.prenom} ${c.nom} ${c.phone} ${c.email} ${c.note}`);
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const prioLabel = (app.settings.sourcePriority || ['app', 'google', 'phone'])
+    .map((s) => (s === 'app' ? 'Babel Echo' : s === 'google' ? 'Google' : 'Téléphone'))
+    .join(' > ');
+
+  return `
+    <div class="glass-panel toolbar">
+      <div>
+        <h2 style="margin:0;font-size:16px;">Répertoires unifiés (Téléphone · Google · Babel Echo)</h2>
+        <p style="margin:3px 0 0;font-size:12.5px;color:var(--text-muted);">
+          Priorité des doublons : <strong>${prioLabel}</strong> · Créez un rendez-vous directement depuis n'importe quelle fiche contact.
+        </p>
+      </div>
+      <div class="toolbar-group">
+        <button id="btn-pick-phone-contacts" type="button" class="glass-btn">📱 ${t('btnImportPhone')}</button>
+        <button id="btn-import-vcf" type="button" class="glass-btn">📂 ${t('btnImportVcf')}</button>
+        <button id="btn-new-app-contact" type="button" class="glass-btn glass-btn-primary">${t('btnNewContact')}</button>
+      </div>
+    </div>
+
+    <div class="glass-panel toolbar">
+      <div class="toolbar-group">
+        <button type="button" class="glass-btn glass-btn-sm ${app.contactSourceFilter === 'all' ? 'glass-btn-active' : ''}" data-cfilter="all">${t('sourceAll')} (${counts.all})</button>
+        <button type="button" class="glass-btn glass-btn-sm ${app.contactSourceFilter === 'google' ? 'glass-btn-active' : ''}" data-cfilter="google">🔵 ${t('sourceGoogle')} (${counts.google})</button>
+        <button type="button" class="glass-btn glass-btn-sm ${app.contactSourceFilter === 'phone' ? 'glass-btn-active' : ''}" data-cfilter="phone">📱 ${t('sourcePhone')} (${counts.phone})</button>
+        <button type="button" class="glass-btn glass-btn-sm ${app.contactSourceFilter === 'app' ? 'glass-btn-active' : ''}" data-cfilter="app">✦ ${t('sourceApp')} (${counts.app})</button>
+      </div>
+      <input id="inp-contact-search" type="search" class="glass-input search-input" value="${escapeHtml(app.contactSearch)}" placeholder="Rechercher nom, numéro…" />
+    </div>
+
+    <div class="contacts-grid">
+      ${
+        !filtered.length
+          ? `<div class="glass-panel" style="padding:32px;text-align:center;color:var(--text-muted);grid-column:1/-1;">Aucun contact trouvé.</div>`
+          : filtered
+              .map(
+                (c) => `
+            <article class="glass-card glass-card-hover contact-card">
+              <div>
+                <div class="contact-card-head">
+                  <div>
+                    <div class="contact-name">${escapeHtml(getContactDisplayName(c))}</div>
+                    <div class="contact-phone mono">${escapeHtml(c.phoneDisplay)}</div>
+                  </div>
+                  ${renderSourcePill(c.source)}
+                </div>
+                ${c.email ? `<div class="contact-note" style="margin-top:5px;">✉ ${escapeHtml(c.email)}</div>` : ''}
+                ${c.note ? `<div class="contact-note" style="margin-top:4px;">${escapeHtml(c.note)}</div>` : ''}
+                ${
+                  c.otherSources?.length
+                    ? `<div class="contact-note" style="margin-top:4px;">Également présent dans : ${c.otherSources.map((s) => (s === 'app' ? t('sourceApp') : s === 'google' ? t('sourceGoogle') : t('sourcePhone'))).join(', ')}</div>`
+                    : ''
+                }
+              </div>
+
+              <div class="contact-card-actions">
+                <button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-rdv-from-contact="${escapeHtml(c.id)}">
+                  📅 ${t('btnNewRdvShort')}
+                </button>
+                <div class="rdv-actions-group">
+                  <a class="glass-btn glass-btn-sm" href="${buildSmsUri(c.phone, '', app.settings.defaultCountryCode)}" title="SMS rapide">📱</a>
+                  <a class="glass-btn glass-btn-sm glass-btn-whatsapp" href="${buildWhatsAppUrl(c.phone, '', app.settings.defaultCountryCode)}" target="_blank" rel="noopener" title="WhatsApp">💬</a>
+                  ${
+                    c.source === 'app' || c.source === 'phone'
+                      ? `<button type="button" class="glass-btn glass-btn-sm" data-edit-contact="${escapeHtml(c.id)}" title="Modifier">✏️</button>`
+                      : ''
+                  }
+                </div>
+              </div>
+            </article>`
+              )
+              .join('')
+      }
+    </div>
+  `;
+}
+
+/* -------------------- View 4: Modèles & Tags Dynamiques -------------------- */
+
+function renderTemplatesView() {
+  const templates = app.store.templates?.length ? app.store.templates : DEFAULT_TEMPLATES;
+  if (!app.activeTemplateId || !templates.some((x) => x.id === app.activeTemplateId)) {
+    app.activeTemplateId = templates[0].id;
+  }
+  const active = templates.find((x) => x.id === app.activeTemplateId) || templates[0];
+
+  const sampleEvent = getEnrichedEvents({ respectHorizon: false })[0]?.event || {
+    title: 'Bilan suivi — Sophie Laurent',
+    motif: 'bilan de suivi',
+    location: app.settings.defaultAddress || '14 rue des Lilas, Lyon',
+    start: new Date(Date.now() + 86400000).toISOString(),
+    end: new Date(Date.now() + 86400000 + 3600000).toISOString()
+  };
+  const sampleContact = getMergedContacts()[0] || {
+    civilite: 'Mme',
+    prenom: 'Sophie',
+    nom: 'Laurent',
+    fullName: 'Sophie Laurent'
+  };
+
+  const renderedPlain = renderTemplateText(active.body, sampleEvent, sampleContact, app.settings, {
+    highlight: false,
+    lang: getLang()
+  });
+  const renderedHtml = renderTemplateText(active.body, sampleEvent, sampleContact, app.settings, {
+    highlight: true,
+    lang: getLang()
+  });
+  const smsStats = analyzeSmsLength(renderedPlain);
+
+  return `
+    <div class="templates-layout">
+      <aside class="glass-panel" style="padding:14px;display:flex;flex-direction:column;gap:10px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <strong style="font-size:14px;">Modèles de SMS</strong>
+          <button id="btn-add-template" type="button" class="glass-btn glass-btn-sm glass-btn-primary">+ Nouveau</button>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:7px;">
+          ${templates
+            .map(
+              (tpl) => `
+            <button type="button" class="tpl-list-item ${tpl.id === active.id ? 'active' : ''}" data-select-tpl="${escapeHtml(tpl.id)}">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                <strong style="font-size:13px;">${escapeHtml(tpl.name)}</strong>
+                ${tpl.isDefault ? '<span style="font-size:10.5px;opacity:0.85;">★ Défaut</span>' : ''}
+              </div>
+              <div style="font-size:11.5px;color:var(--text-dim);margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                ${escapeHtml(tpl.body)}
+              </div>
+            </button>`
+            )
+            .join('')}
+        </div>
+      </aside>
+
+      <section class="glass-panel" style="padding:18px;display:flex;flex-direction:column;gap:14px;">
+        <div class="form-grid-2">
+          <label class="field-col">
+            <span>Nom du modèle</span>
+            <input id="inp-tpl-name" type="text" class="glass-input" value="${escapeHtml(active.name)}" />
+          </label>
+          <label class="field-col">
+            <span>Mots-clés auto (séparés par virgule)</span>
+            <input id="inp-tpl-keywords" type="text" class="glass-input" value="${escapeHtml(active.keywords || '')}" placeholder="ex: 1er, bilan, contrôle" />
+          </label>
+        </div>
+
+        <div class="field-col">
+          <span>Cliquer sur un tag dynamique pour l'insérer :</span>
+          <div class="tags-bar">
+            ${DYNAMIC_TAGS.map(
+              (tag) => `
+              <button type="button" class="tag-chip mono" data-insert-tag="${tag.key}" title="${getLang() === 'en' ? tag.labelEn : tag.labelFr}">
+                + ${tag.key}
+              </button>`
+            ).join('')}
+          </div>
+        </div>
+
+        <label class="field-col">
+          <span style="display:flex;justify-content:space-between;align-items:center;">
+            <span>Corps du message</span>
+            <span id="lbl-tpl-stats" class="mono" style="font-size:12px;color:var(--text-muted);">
+              ${smsStats.length} car. · ${smsStats.segments} SMS${smsStats.isUnicode ? ' (Unicode)' : ''}
+            </span>
+          </span>
+          <textarea id="inp-tpl-body" rows="5" class="glass-input" style="resize:vertical;line-height:1.5;">${escapeHtml(active.body)}</textarea>
+        </label>
+
+        <div class="field-col">
+          <span style="color:var(--text-dim);">Aperçu en direct (${escapeHtml(getContactDisplayName(sampleContact))}) :</span>
+          <div id="tpl-live-preview" class="sms-bubble">${renderedHtml}</div>
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding-top:8px;border-top:1px solid var(--glass-border);">
+          <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+            <input id="chk-tpl-default" type="checkbox" ${active.isDefault ? 'checked' : ''} />
+            <span>Modèle par défaut</span>
+          </label>
+          <div class="rdv-actions-group">
+            ${
+              templates.length > 1
+                ? `<button id="btn-delete-template" type="button" class="glass-btn glass-btn-danger">${t('delete')}</button>`
+                : ''
+            }
+            <button id="btn-save-template" type="button" class="glass-btn glass-btn-primary">💾 ${t('save')}</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+/* -------------------- View 5: Paramètres (1 écran dédié par rubrique, style Babel Flickr) -------------------- */
+
+function renderSettingsView() {
+  const topics = getSettingsTopics();
+  const mobileTopicBar = `
+    <div class="settings-topic-bar glass-panel">
+      ${topics
+        .map(
+          (topic) => `
+        <button type="button" class="glass-btn glass-btn-sm ${app.settingsTab === topic.id ? 'glass-btn-active' : ''}" data-stab-inline="${topic.id}">
+          <span>${topic.icon}</span>
+          <span>${escapeHtml(topic.label)}</span>
+        </button>`
+        )
+        .join('')}
+    </div>
+  `;
+
+  let body = '';
+
+  if (app.settingsTab === 'google') {
+    const session = getGoogleSession();
+    body = `
+      <section class="settings-screen">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">☁️ ${escapeHtml(t('settingsGoogleTitle'))}</h2>
+            <p class="panel-sub">${escapeHtml(t('settingsGoogleSub'))}</p>
+          </div>
+          <span class="state-badge ${session.connected ? 'sent' : 'warn'}">
+            ${session.connected ? '● Connecté' : 'Non connecté'}
+          </span>
+        </div>
+
+        <div class="glass-card settings-subcard">
+          <div class="field-row">
+            <div>
+              <div style="font-weight:700;font-size:14px;">${session.connected ? escapeHtml(session.email || 'Compte Google') : 'Aucun compte Google connecté'}</div>
+              <div style="font-size:12px;color:var(--text-dim);margin-top:2px;">
+                ${app.lastSyncAt ? `Dernière synchro : ${new Date(app.lastSyncAt).toLocaleTimeString('fr-FR')}` : 'Aucune synchronisation effectuée'}
+              </div>
+            </div>
+            <div class="btn-row">
+              <button id="btn-set-google-connect" type="button" class="glass-btn glass-btn-primary">
+                ${session.connected ? '↻ Resynchroniser' : 'Connecter Google'}
+              </button>
+              ${
+                session.connected
+                  ? `<button id="btn-set-google-disconnect" type="button" class="glass-btn glass-btn-danger">Déconnecter</button>`
+                  : ''
+              }
+            </div>
+          </div>
+
+          <label class="field-row" style="cursor:pointer;padding-top:6px;border-top:1px solid var(--glass-border);">
+            <span>Synchronisation Google Drive (modèles, contacts Babel Echo &amp; statuts SMS Windows ⇄ Android)</span>
+            <input id="chk-drive-sync" type="checkbox" ${app.settings.driveSyncEnabled ? 'checked' : ''} />
+          </label>
+        </div>
+
+        <div class="glass-card settings-subcard">
+          <label class="field-col">
+            <span class="field-label" style="margin:0;">Client ID OAuth Google</span>
+            <input id="inp-google-client-id" type="text" class="glass-input mono" style="font-size:12px;" value="${escapeHtml(app.settings.googleClientId || '')}" />
+          </label>
+          <p class="settings-desc">
+            Par défaut, le Client ID de Babel Hub est pré-rempli. Assurez-vous que les APIs <strong>Google Calendar</strong>, <strong>Google People</strong> et <strong>Google Drive</strong> sont activées dans votre console Google Cloud.
+          </p>
+        </div>
+
+        <div class="glass-card settings-subcard">
+          <div class="field-row">
+            <div>
+              <strong style="font-size:13.5px;">Mode démonstration</strong>
+              <p class="settings-desc" style="margin-top:2px;">Permet de tester l'interface et l'appairage avec des rendez-vous et contacts fictifs.</p>
+            </div>
+            <button id="btn-toggle-demo" type="button" class="glass-btn">
+              ${app.settings.demoMode ? 'Quitter le mode démo' : 'Charger les données démo'}
+            </button>
+          </div>
+        </div>
+      </section>
+    `;
+  } else if (app.settingsTab === 'calendar') {
+    const calendars = getAllCalendars();
+    const writableCals = calendars.filter((c) => c.writable !== false);
+    const activeIds = getActiveCalendarIds();
+    const defaultCalId =
+      app.settings.defaultTargetCalendarId ||
+      writableCals.find((c) => c.isDedicated)?.id ||
+      writableCals[0]?.id ||
+      '';
+
+    body = `
+      <section class="settings-screen">
+        <div>
+          <h2 class="panel-title">📅 ${escapeHtml(t('settingsCalendarTitle'))}</h2>
+          <p class="panel-sub">${escapeHtml(t('settingsCalendarSub'))}</p>
+        </div>
+
+        <div class="glass-card settings-subcard">
+          <label class="field-col">
+            <span class="field-label" style="margin:0;">Calendrier par défaut pour les nouveaux rendez-vous</span>
+            <select id="sel-default-cal" class="glass-select">
+              ${
+                writableCals.length
+                  ? writableCals
+                      .map(
+                        (c) =>
+                          `<option value="${escapeHtml(c.id)}" ${c.id === defaultCalId ? 'selected' : ''}>${escapeHtml(c.summary)}${c.isDedicated ? ' (Babel Echo par défaut)' : c.primary ? ' (Principal Google)' : ''}</option>`
+                      )
+                      .join('')
+                  : `<option value="demo-babel-echo">Babel Echo (par défaut)</option>`
+              }
+            </select>
+          </label>
+          <p class="settings-desc">
+            Lorsqu'un rendez-vous est créé depuis l'agenda ou depuis la fiche d'un contact, il sera enregistré dans ce calendrier et visible immédiatement dans Google Calendar.
+          </p>
+        </div>
+
+        <div class="glass-card settings-subcard">
+          <strong style="font-size:13.5px;">Calendriers Google lus pour préparer les relances SMS</strong>
+          ${
+            calendars.length
+              ? calendars
+                  .map(
+                    (cal) => `
+                <label class="cal-toggle-row">
+                  <span style="display:flex;align-items:center;gap:8px;min-width:0;">
+                    <span class="cal-dot" style="background:${escapeHtml(cal.backgroundColor || '#38bdf8')}"></span>
+                    <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                      <strong>${escapeHtml(cal.summary)}</strong>
+                      ${cal.isDedicated ? ' <small style="color:var(--accent-emerald);">· Dédié Babel Echo</small>' : cal.primary ? ' <small style="color:var(--text-dim);">· Google existant</small>' : ''}
+                    </span>
+                  </span>
+                  <input type="checkbox" data-toggle-cal="${escapeHtml(cal.id)}" ${activeIds.has(cal.id) ? 'checked' : ''} />
+                </label>`
+                  )
+                  .join('')
+              : `<p class="settings-desc">Connectez votre compte Google pour afficher vos calendriers existants.</p>`
+          }
+        </div>
+
+        <div class="glass-card settings-subcard">
+          <strong style="font-size:13.5px;">Créer un nouveau calendrier dans Google Calendar</strong>
+          <p class="settings-desc">
+            Créez un calendrier secondaire dédié (ex. <em>« Babel Echo »</em>, <em>« Consultations »</em>, <em>« Clients »</em>) qui reste isolé de votre agenda personnel tout en étant 100 % visible dans Google Calendar.
+          </p>
+          <div class="form-grid-2">
+            <label class="field-col">
+              <span>Nom du nouveau calendrier</span>
+              <input id="inp-new-cal-name" type="text" class="glass-input" placeholder="Ex : Babel Echo Pro" />
+            </label>
+            <label class="field-col">
+              <span>Définir comme calendrier par défaut</span>
+              <div style="display:flex;align-items:center;height:36px;gap:8px;">
+                <input id="chk-new-cal-default" type="checkbox" checked />
+                <span style="font-size:12.5px;color:var(--text-muted);">Oui, utiliser par défaut</span>
+              </div>
+            </label>
+          </div>
+          <div class="btn-row">
+            <button id="btn-create-new-cal" type="button" class="glass-btn glass-btn-primary">+ Créer ce calendrier</button>
+          </div>
+        </div>
+      </section>
+    `;
+  } else if (app.settingsTab === 'matching') {
+    body = `
+      <section class="settings-screen">
+        <div>
+          <h2 class="panel-title">🔗 ${escapeHtml(t('settingsMatchingTitle'))}</h2>
+          <p class="panel-sub">${escapeHtml(t('settingsMatchingSub'))}</p>
+        </div>
+
+        <div class="glass-card settings-subcard">
+          <div class="form-grid-2">
+            <label class="field-col">
+              <span class="field-label" style="margin:0;">Signature par défaut ({{signature}})</span>
+              <input id="inp-set-signature" type="text" class="glass-input" value="${escapeHtml(app.settings.signature || '')}" placeholder="Ex : Patrice" />
+            </label>
+            <label class="field-col">
+              <span class="field-label" style="margin:0;">Indicatif pays par défaut</span>
+              <input id="inp-set-cc" type="text" class="glass-input mono" value="${escapeHtml(app.settings.defaultCountryCode || '+33')}" />
+            </label>
+          </div>
+
+          <label class="field-col">
+            <span class="field-label" style="margin:0;">Adresse par défaut des nouveaux RDV ({{adresse}})</span>
+            <input id="inp-set-address" type="text" class="glass-input" value="${escapeHtml(app.settings.defaultAddress || '')}" placeholder="Ex : 14 rue des Lilas, Lyon" />
+          </label>
+
+          <label class="field-col">
+            <span class="field-label" style="margin:0;">Priorité des répertoires en cas de doublon</span>
+            <select id="sel-source-priority" class="glass-select">
+              <option value="app,google,phone" ${(app.settings.sourcePriority || []).join(',') === 'app,google,phone' ? 'selected' : ''}>Babel Echo &gt; Google &gt; Téléphone</option>
+              <option value="google,app,phone" ${(app.settings.sourcePriority || []).join(',') === 'google,app,phone' ? 'selected' : ''}>Google &gt; Babel Echo &gt; Téléphone</option>
+              <option value="phone,google,app" ${(app.settings.sourcePriority || []).join(',') === 'phone,google,app' ? 'selected' : ''}>Téléphone &gt; Google &gt; Babel Echo</option>
+            </select>
+          </label>
+
+          <div class="btn-row">
+            <button id="btn-save-defaults" type="button" class="glass-btn glass-btn-primary">💾 Enregistrer les préférences</button>
+          </div>
+        </div>
+      </section>
+    `;
+  } else if (app.settingsTab === 'appearance') {
+    const themeOpts = [
+      ['auto', t('themeAuto')],
+      ['dark', t('themeDark')],
+      ['light', t('themeLight')]
+    ];
+    const langOpts = [
+      ['auto', t('langAuto')],
+      ['fr', '🇫🇷 Français'],
+      ['en', '🇬🇧 English']
+    ];
+    const accentOpts = [
+      ['emerald', t('accentEmerald')],
+      ['pink', t('accentPink')]
+    ];
+
+    const curThemeLbl = (themeOpts.find((x) => x[0] === app.settings.theme) || themeOpts[0])[1];
+    const curLangLbl = (langOpts.find((x) => x[0] === app.settings.lang) || langOpts[0])[1];
+    const curAccentLbl = (accentOpts.find((x) => x[0] === (app.settings.accent || 'emerald')) || accentOpts[0])[1];
+
+    body = `
+      <section class="settings-screen">
+        <div>
+          <h2 class="panel-title">🎨 ${escapeHtml(t('settingsAppearanceTitle'))}</h2>
+          <p class="panel-sub">${escapeHtml(t('settingsAppearanceSub'))}</p>
+        </div>
+
+        <div class="glass-card settings-subcard">
+          <div class="form-grid-2">
+            <div>
+              <span class="field-label">${escapeHtml(t('themeLbl'))}</span>
+              <div class="glass-dd">
+                <button type="button" class="glass-dd-btn" data-dd-toggle="theme">
+                  <span>${escapeHtml(curThemeLbl)}</span><span>▾</span>
+                </button>
+                ${
+                  app.openDropdown === 'theme'
+                    ? `<div class="glass-dd-menu">
+                        ${themeOpts
+                          .map(
+                            ([val, lbl]) => `
+                          <button type="button" class="glass-dd-item ${app.settings.theme === val ? 'active' : ''}" data-dd-pick="theme" data-dd-val="${val}">
+                            <span>${escapeHtml(lbl)}</span>${app.settings.theme === val ? '<span>✓</span>' : ''}
+                          </button>`
+                          )
+                          .join('')}
+                      </div>`
+                    : ''
+                }
+              </div>
+            </div>
+
+            <div>
+              <span class="field-label">${escapeHtml(t('langLbl'))}</span>
+              <div class="glass-dd">
+                <button type="button" class="glass-dd-btn" data-dd-toggle="lang">
+                  <span>${escapeHtml(curLangLbl)}</span><span>▾</span>
+                </button>
+                ${
+                  app.openDropdown === 'lang'
+                    ? `<div class="glass-dd-menu">
+                        ${langOpts
+                          .map(
+                            ([val, lbl]) => `
+                          <button type="button" class="glass-dd-item ${app.settings.lang === val ? 'active' : ''}" data-dd-pick="lang" data-dd-val="${val}">
+                            <span>${escapeHtml(lbl)}</span>${app.settings.lang === val ? '<span>✓</span>' : ''}
+                          </button>`
+                          )
+                          .join('')}
+                      </div>`
+                    : ''
+                }
+              </div>
+            </div>
+          </div>
+
+          <div style="max-width:340px;">
+            <span class="field-label">${escapeHtml(t('accentLbl'))}</span>
+            <div class="glass-dd">
+              <button type="button" class="glass-dd-btn" data-dd-toggle="accent">
+                <span>${escapeHtml(curAccentLbl)}</span><span>▾</span>
+              </button>
+              ${
+                app.openDropdown === 'accent'
+                  ? `<div class="glass-dd-menu">
+                      ${accentOpts
+                        .map(
+                          ([val, lbl]) => `
+                        <button type="button" class="glass-dd-item ${(app.settings.accent || 'emerald') === val ? 'active' : ''}" data-dd-pick="accent" data-dd-val="${val}">
+                          <span>${escapeHtml(lbl)}</span>${(app.settings.accent || 'emerald') === val ? '<span>✓</span>' : ''}
+                        </button>`
+                        )
+                        .join('')}
+                    </div>`
+                  : ''
+              }
+            </div>
+          </div>
+        </div>
+
+        <div class="glass-card settings-subcard">
+          <div class="panel-header" style="align-items:center;">
+            <span class="field-label" style="margin:0;">${escapeHtml(t('wallpaperLbl'))}</span>
+            <div class="btn-row">
+              <button type="button" class="glass-btn glass-btn-sm" id="btn-refresh-bing">${escapeHtml(t('refreshBingBtn'))}</button>
+              <button type="button" class="glass-btn glass-btn-sm" id="btn-custom-wp">${escapeHtml(t('customWpBtn'))}</button>
+              ${
+                app.settings.customWallpaper
+                  ? `<button type="button" class="glass-btn glass-btn-sm" id="btn-reset-wp">${escapeHtml(t('resetWpBtn'))}</button>`
+                  : ''
+              }
+            </div>
+          </div>
+
+          <div class="wallpaper-grid">
+            ${WALLPAPERS.map((w) => {
+              const isAct = !app.settings.customWallpaper && app.settings.wallpaper === w.id;
+              const styleExtra =
+                w.id === 'wp-bing' && app.bingImageUrl
+                  ? `background-image:url('${escapeHtml(app.bingImageUrl)}'); background-size:cover; background-position:center;`
+                  : '';
+              const label = t(`wallpapers.${w.key}`) || w.key;
+              return `<button type="button" class="wp-tile ${w.cls} ${isAct ? 'active' : ''}" data-wp="${w.id}" style="${styleExtra}">${escapeHtml(label)}</button>`;
+            }).join('')}
+          </div>
+        </div>
+      </section>
+    `;
+  } else if (app.settingsTab === 'storage') {
+    const contactsCount = getMergedContacts().length;
+    const eventsCount = getRawEvents().length;
+    const tplCount = (app.store.templates || DEFAULT_TEMPLATES).length;
+    const sentCount = Object.values(app.store.reminderStates || {}).filter((s) => s?.status === 'sent').length;
+
+    body = `
+      <section class="settings-screen">
+        <div>
+          <h2 class="panel-title">💾 ${escapeHtml(t('settingsBackupTitle'))}</h2>
+          <p class="panel-sub">${escapeHtml(t('settingsBackupSub'))}</p>
+        </div>
+
+        <div class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr));">
+          <div class="glass-card kpi-card"><span class="kpi-label">Rendez-vous</span><span class="kpi-val mono">${eventsCount}</span></div>
+          <div class="glass-card kpi-card"><span class="kpi-label">Contacts</span><span class="kpi-val mono">${contactsCount}</span></div>
+          <div class="glass-card kpi-card"><span class="kpi-label">Modèles SMS</span><span class="kpi-val mono">${tplCount}</span></div>
+          <div class="glass-card kpi-card"><span class="kpi-label">Relances envoyées</span><span class="kpi-val emerald mono">${sentCount}</span></div>
+        </div>
+
+        <div class="glass-card settings-subcard">
+          <strong style="font-size:13.5px;">Sauvegarde &amp; Restauration locale (.json)</strong>
+          <div class="btn-row">
+            <button id="btn-export-json" type="button" class="glass-btn">⬇ Exporter sauvegarde .json</button>
+            <button id="btn-import-json" type="button" class="glass-btn">⬆ Importer sauvegarde .json</button>
+          </div>
+        </div>
+      </section>
+    `;
+  } else if (app.settingsTab === 'install') {
+    const appUrl =
+      window.location.protocol.startsWith('http') && !window.location.hostname.includes('localhost')
+        ? window.location.origin + window.location.pathname
+        : 'https://patrice-dardoize.github.io/babel-echo/';
+    let installQr = '';
+    try {
+      installQr = renderQrSvg(appUrl, 200);
+    } catch {
+      installQr = '';
+    }
+
+    body = `
+      <section class="settings-screen">
+        <div>
+          <h2 class="panel-title">📲 ${escapeHtml(t('settingsInstallTitle'))}</h2>
+          <p class="panel-sub">${escapeHtml(t('settingsInstallSub'))}</p>
+        </div>
+
+        <div class="glass-card settings-subcard">
+          <div style="display:flex;align-items:center;gap:20px;flex-wrap:wrap;">
+            ${installQr ? `<div class="qr-box">${installQr}</div>` : ''}
+            <div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:10px;">
+              <div>
+                <strong style="font-size:14.5px;">Installer sur Android (QR Code)</strong>
+                <p class="settings-desc" style="margin-top:4px;">
+                  1. Ouvrez l'appareil photo ou Google Lens sur votre téléphone Android.<br>
+                  2. Scannez ce QR code pour ouvrir Babel Echo dans Chrome.<br>
+                  3. Appuyez sur le menu <strong>⋮ → Installer l'application</strong> (ou « Ajouter à l'écran d'accueil »).
+                </p>
+              </div>
+              <div class="mono" style="font-size:12px;color:var(--accent-cyan);word-break:break-all;">${escapeHtml(appUrl)}</div>
+              <div class="btn-row">
+                <button id="btn-copy-app-url" type="button" class="glass-btn glass-btn-sm">📋 Copier le lien</button>
+                ${
+                  app.deferredInstallPrompt
+                    ? `<button id="btn-install-pwa" type="button" class="glass-btn glass-btn-sm glass-btn-primary">📲 Installer sur cet appareil</button>`
+                    : ''
+                }
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="glass-card settings-subcard">
+          <strong style="font-size:13.5px;">Installation sur Windows 10 / 11 (Edge / Chrome)</strong>
+          <p class="settings-desc">
+            Cliquez sur l'icône d'installation dans la barre d'adresse (ou le bouton <em>Installer sur cet appareil</em> ci-dessus) pour lancer Babel Echo dans sa propre fenêtre Liquid Glass.
+          </p>
+        </div>
+      </section>
+    `;
+  } else if (app.settingsTab === 'security') {
+    const bioAvail = isWebAuthnSupported();
+    const bioActive = Boolean(app.settings.webauthnCredId);
+    const hasPin = Boolean(app.settings.pinHash);
+    body = `
+      <section class="settings-screen">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">🛡 ${escapeHtml(t('settingsSecurityTitle'))}</h2>
+            <p class="panel-sub">${escapeHtml(t('settingsSecuritySub'))}</p>
+          </div>
+          <span class="state-badge ${bioActive || hasPin ? 'sent' : 'warn'}">
+            ${bioActive || hasPin ? 'Protection active' : 'Non configurée'}
+          </span>
+        </div>
+
+        <div class="glass-card settings-subcard">
+          <strong style="font-size:13.5px;">Biométrie (Windows Hello / Empreinte Android)</strong>
+          <p class="settings-desc">
+            ${bioAvail ? 'Utilisez la biométrie de cet appareil pour verrouiller et déverrouiller rapidement Babel Echo.' : 'Biométrie WebAuthn indisponible dans ce contexte (HTTPS requis).'}
+          </p>
+          <div class="btn-row">
+            <button id="btn-setup-bio" type="button" class="glass-btn ${bioActive ? '' : 'glass-btn-primary'}" ${!bioAvail && !bioActive ? 'disabled' : ''}>
+              👆 ${bioActive ? 'Biométrie activée ✓ (Réenregistrer)' : 'Activer la biométrie'}
+            </button>
+          </div>
+        </div>
+
+        <div class="glass-card settings-subcard">
+          <strong style="font-size:13.5px;">Code PIN de secours (SHA-256)</strong>
+          <p class="settings-desc">
+            ${hasPin ? 'Un code PIN à 4 chiffres est enregistré localement sous forme d’empreinte salée SHA-256.' : 'Définissez un code PIN à 4 chiffres en complément ou alternative à la biométrie.'}
+          </p>
+          <div class="btn-row">
+            <button id="btn-setup-pin" type="button" class="glass-btn">
+              🔢 ${hasPin ? 'Modifier le code PIN' : 'Définir un code PIN'}
+            </button>
+            ${
+              hasPin || bioActive
+                ? `<button id="btn-test-lock" type="button" class="glass-btn">🔒 Verrouiller maintenant</button>
+                   <button id="btn-clear-security" type="button" class="glass-btn glass-btn-danger">Désactiver le verrouillage</button>`
+                : ''
+            }
+          </div>
+        </div>
+      </section>
+    `;
+  } else {
+    const session = getGoogleSession();
+    const isStandalone = window.matchMedia('(display-mode: standalone)').matches;
+    body = `
+      <section class="settings-screen">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">ℹ ${escapeHtml(t('settingsAboutTitle'))}</h2>
+            <p class="panel-sub">${escapeHtml(t('settingsAboutSub'))}</p>
+          </div>
+          <button id="btn-copy-diag" type="button" class="glass-btn glass-btn-sm">📋 Copier diagnostic</button>
+        </div>
+
+        <div class="glass-card settings-subcard" style="gap:0;">
+          <div class="info-row"><span class="info-key">Application</span><span class="info-val">${APP_CONFIG.appName} v${APP_CONFIG.appVersion} (${APP_CONFIG.buildTag})</span></div>
+          <div class="info-row"><span class="info-key">Mode d'exécution</span><span class="info-val">${isStandalone ? 'PWA installée (standalone)' : 'Navigateur web'}</span></div>
+          <div class="info-row"><span class="info-key">Plateforme</span><span class="info-val">${/Android/i.test(navigator.userAgent) ? 'Android' : /Windows/i.test(navigator.userAgent) ? 'Windows' : 'Autre'}</span></div>
+          <div class="info-row"><span class="info-key">Compte Google</span><span class="info-val">${session.connected ? escapeHtml(session.email || 'Connecté') : 'Non connecté'}</span></div>
+          <div class="info-row"><span class="info-key">Contact Picker natif</span><span class="info-val">${isContactPickerSupported() ? 'Disponible ✓' : 'Import .vcf (PC)'}</span></div>
+          <div class="info-row"><span class="info-key">Biométrie WebAuthn</span><span class="info-val">${isWebAuthnSupported() ? 'Disponible ✓' : 'Indisponible'}</span></div>
+          <div class="info-row"><span class="info-key">Service Worker hors-ligne</span><span class="info-val">${'serviceWorker' in navigator ? 'Pris en charge ✓' : 'Non supporté'}</span></div>
+        </div>
+      </section>
+    `;
+  }
+
+  return `${mobileTopicBar}${body}`;
+}
+
+/* -------------------- Modals -------------------- */
+
+function openModal(html) {
+  $('#modal-card').innerHTML = html;
+  $('#modal-backdrop').classList.remove('hidden');
+}
+
+function closeModal() {
+  $('#modal-backdrop').classList.add('hidden');
+  $('#modal-card').innerHTML = '';
+}
+
+function openSmsCustomizeModal(eventKey) {
+  const item = getEnrichedEvents({ respectHorizon: false }).find((x) => x.event.key === eventKey);
+  if (!item || !item.contact) return;
+
+  const { event, contact, bodyPlain, status } = item;
+
+  openModal(`
+    <div class="modal-header">
+      <div>
+        <h3 class="modal-title">Préparer / Envoyer la relance</h3>
+        <p class="modal-sub">${escapeHtml(getContactDisplayName(contact))} · <span class="mono">${escapeHtml(contact.phoneDisplay)}</span> · ${escapeHtml(formatDayBadge(event.start))}</p>
+      </div>
+      <button type="button" class="icon-btn" id="btn-modal-close">✕</button>
+    </div>
+
+    <label class="field-col">
+      <span style="display:flex;justify-content:space-between;">
+        <span>Message pour ce rendez-vous</span>
+        <span id="modal-sms-counter" class="mono" style="color:var(--text-dim);"></span>
+      </span>
+      <textarea id="modal-sms-ta" rows="5" class="glass-input" style="resize:vertical;line-height:1.5;">${escapeHtml(bodyPlain)}</textarea>
+    </label>
+
+    <div id="modal-qr-wrap" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:10px;border-radius:14px;background:rgba(0,0,0,0.16);border:1px solid var(--glass-border);"></div>
+
+    <div class="modal-footer">
+      <button type="button" class="glass-btn" id="btn-modal-copy">📋 ${t('copy')}</button>
+      <button type="button" class="glass-btn" id="btn-modal-save-prepared">✓ ${t('btnPrepareValidate')}</button>
+      <button type="button" class="glass-btn glass-btn-whatsapp" id="btn-modal-send-wa">💬 WhatsApp</button>
+      <button type="button" class="glass-btn glass-btn-primary" id="btn-modal-send-sms">📱 Ouvrir appli SMS</button>
+    </div>
+  `);
+
+  const ta = $('#modal-sms-ta');
+  const counter = $('#modal-sms-counter');
+  const qrWrap = $('#modal-qr-wrap');
+
+  const refreshStatsAndQr = () => {
+    const text = ta.value;
+    const stats = analyzeSmsLength(text);
+    counter.textContent = `${stats.length} car. · ${stats.segments} SMS${stats.isUnicode ? ' (Unicode)' : ''}`;
+
+    const smsPayload = `SMSTO:${normalizePhone(contact.phone, app.settings.defaultCountryCode)}:${text}`;
+    try {
+      const svg = renderQrSvg(smsPayload, 118);
+      qrWrap.innerHTML = `
+        <div class="qr-box">${svg}</div>
+        <div style="flex:1;min-width:170px;font-size:12px;color:var(--text-muted);">
+          <strong>QR Code SMS (depuis Windows)</strong><br>
+          Scannez avec votre téléphone Android pour ouvrir le SMS déjà pré-rempli, ou cliquez sur <em>Valider (Prêt)</em> pour le retrouver dans l'appli Android via Google Drive.
+        </div>
+      `;
+    } catch {
+      qrWrap.innerHTML = `
+        <div style="font-size:12px;color:var(--text-muted);">
+          💡 Message > 140 octets (trop long pour un QR SMS). Cliquez sur <strong>Valider (Prêt)</strong> pour le synchroniser automatiquement vers votre Android, ou utilisez <strong>WhatsApp</strong> / <strong>Copier</strong>.
+        </div>
+      `;
+    }
+  };
+
+  refreshStatsAndQr();
+  ta.oninput = refreshStatsAndQr;
+
+  const persistBodyAndStatus = async (newStatus, channel = '') => {
+    const prev = app.store.reminderStates[eventKey] || {};
+    app.store.reminderStates[eventKey] = {
+      ...prev,
+      templateId: item.template.id,
+      customBody: ta.value,
+      status: newStatus,
+      channel: channel || prev.channel || '',
+      preparedAt: newStatus === 'prepared' ? Date.now() : prev.preparedAt || null,
+      sentAt: newStatus === 'sent' ? Date.now() : prev.sentAt || null,
+      updatedAt: Date.now()
+    };
+    await saveStore();
+  };
+
+  $('#btn-modal-close').onclick = closeModal;
+  $('#btn-modal-copy').onclick = () => {
+    navigator.clipboard?.writeText(ta.value).catch(() => {});
+    showToast(t('copiedToast'));
+  };
+  $('#btn-modal-save-prepared').onclick = async () => {
+    await persistBodyAndStatus('prepared');
+    closeModal();
+    showToast('SMS validé et prêt pour envoi sur Android ✓');
+    renderApp();
+  };
+  $('#btn-modal-send-sms').onclick = async () => {
+    const uri = buildSmsUri(contact.phone, ta.value, app.settings.defaultCountryCode);
+    await persistBodyAndStatus('sent', 'sms');
+    closeModal();
+    window.location.href = uri;
+    showToast('Application SMS ouverte · Relance marquée comme envoyée ✓');
+    renderApp();
+  };
+  $('#btn-modal-send-wa').onclick = async () => {
+    const url = buildWhatsAppUrl(contact.phone, ta.value, app.settings.defaultCountryCode);
+    await persistBodyAndStatus('sent', 'whatsapp');
+    closeModal();
+    window.open(url, '_blank', 'noopener');
+    showToast('WhatsApp ouvert · Relance marquée comme envoyée ✓');
+    renderApp();
+  };
+}
+
+function openLinkContactModal(eventKey) {
+  const item = getEnrichedEvents({ respectHorizon: false }).find((x) => x.event.key === eventKey);
+  if (!item) return;
+  const contacts = getMergedContacts();
+  const candidateIds = new Set((item.match.candidates || []).map((c) => c.id));
+
+  const renderContactChoices = (query = '') => {
+    const q = normalizeText(query);
+    const sorted = [...contacts]
+      .filter((c) => {
+        if (!q) return true;
+        return normalizeText(`${c.prenom} ${c.nom} ${c.phone} ${c.email}`).includes(q);
+      })
+      .sort((a, b) => Number(candidateIds.has(b.id)) - Number(candidateIds.has(a.id)));
+
+    return sorted
+      .map(
+        (c) => `
+      <button type="button" class="glass-card glass-card-hover" data-choose-contact="${escapeHtml(c.id)}" style="width:100%;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;cursor:pointer;${
+          candidateIds.has(c.id) ? 'border-color:rgba(251,191,36,0.65);' : ''
+        }">
+        <div>
+          <div style="font-weight:700;font-size:13.5px;">
+            ${escapeHtml(getContactDisplayName(c))}
+            ${candidateIds.has(c.id) ? '<span style="color:var(--accent-amber);font-size:11.5px;margin-left:6px;">★ Suggéré</span>' : ''}
+          </div>
+          <div class="mono" style="font-size:12px;color:var(--text-muted);">${escapeHtml(c.phoneDisplay)}</div>
+        </div>
+        ${renderSourcePill(c.source)}
+      </button>`
+      )
+      .join('');
+  };
+
+  openModal(`
+    <div class="modal-header">
+      <div>
+        <h3 class="modal-title">Associer un contact au rendez-vous</h3>
+        <p class="modal-sub">${escapeHtml(item.event.title)} — ${escapeHtml(formatDayBadge(item.event.start))}</p>
+      </div>
+      <button type="button" class="icon-btn" id="btn-modal-close">✕</button>
+    </div>
+
+    <input id="inp-link-search" type="search" class="glass-input" placeholder="Rechercher dans les 3 répertoires…" />
+
+    <div id="link-choices" style="display:flex;flex-direction:column;gap:8px;max-height:310px;overflow-y:auto;">
+      ${renderContactChoices()}
+    </div>
+
+    <div class="modal-footer">
+      <button type="button" class="glass-btn" id="btn-link-create-contact">+ Créer un contact Babel Echo</button>
+      <button type="button" class="glass-btn" id="btn-modal-cancel">${t('close')}</button>
+    </div>
+  `);
+
+  const bindChoices = () => {
+    $$('[data-choose-contact]').forEach((btn) => {
+      btn.onclick = async () => {
+        const contactId = btn.dataset.chooseContact;
+        app.store.eventContactLinks[eventKey] = { contactId, updatedAt: Date.now() };
+        await saveStore();
+        closeModal();
+        showToast('Contact associé au rendez-vous ✓');
+        renderApp();
+      };
+    });
+  };
+  bindChoices();
+
+  $('#inp-link-search').oninput = (e) => {
+    $('#link-choices').innerHTML = renderContactChoices(e.target.value);
+    bindChoices();
+  };
+  $('#btn-link-create-contact').onclick = () => {
+    closeModal();
+    openContactEditorModal(null, { linkToEventKey: eventKey });
+  };
+  $('#btn-modal-close').onclick = closeModal;
+  $('#btn-modal-cancel').onclick = closeModal;
+}
+
+/**
+ * Create a new appointment — works both standalone AND pre-filled directly from a Contact Card!
+ */
+function openNewAppointmentModal(preselectedContactId = '') {
+  const contacts = getMergedContacts();
+  const calendars = getAllCalendars().filter((c) => c.writable !== false);
+  const dedicatedCal =
+    calendars.find((c) => c.id === app.settings.defaultTargetCalendarId) ||
+    calendars.find((c) => c.isDedicated) ||
+    calendars[0];
+
+  const preContact = preselectedContactId ? contacts.find((c) => c.id === preselectedContactId) : null;
+  const tomorrow = new Date(Date.now() + 86400000);
+  const yyyy = tomorrow.getFullYear();
+  const mm = String(tomorrow.getMonth() + 1).padStart(2, '0');
+  const dd = String(tomorrow.getDate()).padStart(2, '0');
+  const defaultDate = `${yyyy}-${mm}-${dd}`;
+
+  openModal(`
+    <div class="modal-header">
+      <div>
+        <h3 class="modal-title">Nouveau rendez-vous</h3>
+        <p class="modal-sub">
+          ${
+            preContact
+              ? `Pré-rempli pour <strong>${escapeHtml(getContactDisplayName(preContact))}</strong> (${escapeHtml(preContact.phoneDisplay)})`
+              : 'Créé dans l\'agenda choisi et immédiatement visible dans Google Calendar.'
+          }
+        </p>
+      </div>
+      <button type="button" class="icon-btn" id="btn-modal-close">✕</button>
+    </div>
+
+    <form id="frm-new-rdv" style="display:flex;flex-direction:column;gap:11px;">
+      <label class="field-col">
+        <span>Personne / Contact associé</span>
+        <select id="rdv-contact" class="glass-select">
+          <option value="">— Aucun contact pré-sélectionné —</option>
+          ${contacts
+            .map(
+              (c) =>
+                `<option value="${escapeHtml(c.id)}" ${c.id === preselectedContactId ? 'selected' : ''}>${escapeHtml(getContactDisplayName(c))} (${escapeHtml(c.phoneDisplay)})</option>`
+            )
+            .join('')}
+        </select>
+      </label>
+
+      <div class="form-grid-2">
+        <label class="field-col">
+          <span>Motif du rendez-vous</span>
+          <input id="rdv-motif" type="text" class="glass-input" value="Rendez-vous" placeholder="ex : Bilan, 1er RDV, Suivi" />
+        </label>
+        <label class="field-col">
+          <span>Agenda de destination</span>
+          <select id="rdv-calendar" class="glass-select">
+            ${
+              calendars.length
+                ? calendars
+                    .map(
+                      (cal) =>
+                        `<option value="${escapeHtml(cal.id)}" ${dedicatedCal && cal.id === dedicatedCal.id ? 'selected' : ''}>${escapeHtml(cal.summary)}${cal.isDedicated ? ' (dédié)' : ''}</option>`
+                    )
+                    .join('')
+                : `<option value="local-babel-echo">Babel Echo (local)</option>`
+            }
+          </select>
+        </label>
+      </div>
+
+      <label class="field-col">
+        <span>Titre dans l'agenda (inclut le nom du contact pour le lien)</span>
+        <input id="rdv-title" type="text" class="glass-input" required value="${
+          preContact ? `Rendez-vous — ${escapeHtml(`${preContact.prenom} ${preContact.nom}`.trim())}` : ''
+        }" placeholder="ex : Bilan — Sophie Laurent" />
+      </label>
+
+      <div class="form-grid-2">
+        <label class="field-col">
+          <span>Date</span>
+          <input id="rdv-date" type="date" class="glass-input" required value="${defaultDate}" />
+        </label>
+        <div class="form-grid-2">
+          <label class="field-col">
+            <span>Heure</span>
+            <input id="rdv-time" type="time" class="glass-input" required value="10:00" />
+          </label>
+          <label class="field-col">
+            <span>Durée</span>
+            <select id="rdv-duration" class="glass-select">
+              <option value="30">30 min</option>
+              <option value="45">45 min</option>
+              <option value="60" selected>1h</option>
+              <option value="90">1h30</option>
+              <option value="120">2h</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <label class="field-col">
+        <span>Adresse / Lieu</span>
+        <input id="rdv-location" type="text" class="glass-input" value="${escapeHtml(app.settings.defaultAddress || '')}" placeholder="Adresse du rendez-vous" />
+      </label>
+
+      <label class="field-col">
+        <span>Notes / Description (optionnel)</span>
+        <textarea id="rdv-desc" rows="2" class="glass-input" placeholder="Code d'accès, précisions…"></textarea>
+      </label>
+
+      <div class="modal-footer">
+        <button type="button" class="glass-btn" id="btn-modal-cancel">${t('cancel')}</button>
+        <button type="submit" class="glass-btn glass-btn-primary">📅 Créer le rendez-vous</button>
+      </div>
+    </form>
+  `);
+
+  const contactSel = $('#rdv-contact');
+  const motifInp = $('#rdv-motif');
+  const titleInp = $('#rdv-title');
+  let titleManuallyEdited = false;
+
+  const autoUpdateTitle = () => {
+    if (titleManuallyEdited) return;
+    const c = contacts.find((x) => x.id === contactSel.value);
+    const motif = motifInp.value.trim() || 'Rendez-vous';
+    if (c) {
+      const name = `${c.prenom || ''} ${c.nom || ''}`.trim() || c.fullName;
+      titleInp.value = `${motif} — ${name}`;
+    } else {
+      titleInp.value = motif;
+    }
+  };
+
+  titleInp.oninput = () => {
+    titleManuallyEdited = true;
+  };
+  contactSel.onchange = autoUpdateTitle;
+  motifInp.oninput = autoUpdateTitle;
+
+  $('#btn-modal-close').onclick = closeModal;
+  $('#btn-modal-cancel').onclick = closeModal;
+
+  $('#frm-new-rdv').onsubmit = async (e) => {
+    e.preventDefault();
+    const dateVal = $('#rdv-date').value;
+    const timeVal = $('#rdv-time').value;
+    const durMin = Number($('#rdv-duration').value || 60);
+    const startDt = new Date(`${dateVal}T${timeVal}:00`);
+    const endDt = new Date(startDt.getTime() + durMin * 60000);
+    const calId = $('#rdv-calendar').value;
+    const calObj = calendars.find((c) => c.id === calId);
+    const contactId = contactSel.value;
+    const contactObj = contacts.find((c) => c.id === contactId);
+
+    const title = titleInp.value.trim();
+    const location = $('#rdv-location').value.trim();
+    const motif = motifInp.value.trim();
+    let description = $('#rdv-desc').value.trim();
+    if (contactObj && !description.includes(contactObj.phoneDisplay)) {
+      description = `${description ? description + '\n' : ''}Contact : ${getContactDisplayName(contactObj)} (${contactObj.phoneDisplay})`;
+    }
+
+    try {
+      let createdKey = '';
+      if (!app.settings.demoMode && getGoogleSession().connected && calObj) {
+        const created = await createGoogleCalendarEvent(calId, {
+          title,
+          location,
+          description,
+          motif,
+          contactId,
+          start: startDt.toISOString(),
+          end: endDt.toISOString()
+        });
+        createdKey = `${calId}::${created.id}`;
+        app.store.googleEventsCache.push({
+          key: createdKey,
+          id: created.id,
+          calendarId: calId,
+          calendarName: calObj.summary,
+          calendarColor: calObj.backgroundColor || '#10b981',
+          isDedicatedCalendar: Boolean(calObj.isDedicated),
+          title,
+          motif,
+          description,
+          location,
+          start: startDt.toISOString(),
+          end: endDt.toISOString(),
+          babelContactId: contactId || null,
+          source: 'google'
+        });
+      } else {
+        const localId = 'loc_' + Date.now();
+        const effectiveCalId = calObj?.id || 'demo-babel-echo';
+        createdKey = `${effectiveCalId}::${localId}`;
+        app.store.localEvents.push({
+          key: createdKey,
+          id: localId,
+          calendarId: effectiveCalId,
+          calendarName: calObj?.summary || 'Babel Echo',
+          calendarColor: calObj?.backgroundColor || '#10b981',
+          isDedicatedCalendar: true,
+          title,
+          motif,
+          description,
+          location,
+          start: startDt.toISOString(),
+          end: endDt.toISOString(),
+          babelContactId: contactId || null,
+          source: app.settings.demoMode ? 'demo' : 'local'
+        });
+      }
+
+      if (contactId && createdKey) {
+        app.store.eventContactLinks[createdKey] = { contactId, updatedAt: Date.now() };
+      }
+
+      await saveStore();
+      closeModal();
+      showToast('Rendez-vous créé et lié au contact ✓');
+      renderApp();
+    } catch (err) {
+      showToast(`Erreur création RDV : ${err.message}`);
+    }
+  };
+}
+
+function openContactEditorModal(contactId = null, { linkToEventKey = null } = {}) {
+  const existingApp = (app.store.appContacts || []).find((c) => c.id === contactId);
+  const existingPhone = (app.store.phoneContacts || []).find((c) => c.id === contactId);
+  const existing = existingApp || existingPhone || null;
+  const templates = app.store.templates?.length ? app.store.templates : DEFAULT_TEMPLATES;
+
+  openModal(`
+    <div class="modal-header">
+      <div>
+        <h3 class="modal-title">${existing ? 'Modifier le contact' : 'Nouveau contact (Répertoire Babel Echo)'}</h3>
+        <p class="modal-sub">Stocké localement et synchronisé via Google Drive entre Windows et Android.</p>
+      </div>
+      <button type="button" class="icon-btn" id="btn-modal-close">✕</button>
+    </div>
+
+    <form id="frm-contact" style="display:flex;flex-direction:column;gap:11px;">
+      <div class="form-grid-2">
+        <label class="field-col">
+          <span>Civilité</span>
+          <select id="cnt-civ" class="glass-select">
+            <option value="" ${!existing?.civilite ? 'selected' : ''}>—</option>
+            <option value="Mme" ${existing?.civilite === 'Mme' ? 'selected' : ''}>Mme</option>
+            <option value="M." ${existing?.civilite === 'M.' ? 'selected' : ''}>M.</option>
+            <option value="Dr" ${existing?.civilite === 'Dr' ? 'selected' : ''}>Dr</option>
+          </select>
+        </label>
+        <label class="field-col">
+          <span>Téléphone mobile *</span>
+          <input id="cnt-phone" type="tel" class="glass-input mono" required value="${escapeHtml(existing?.phone || '')}" placeholder="06 12 34 56 78" />
+        </label>
+      </div>
+
+      <div class="form-grid-2">
+        <label class="field-col">
+          <span>Prénom *</span>
+          <input id="cnt-prenom" type="text" class="glass-input" required value="${escapeHtml(existing?.prenom || '')}" />
+        </label>
+        <label class="field-col">
+          <span>Nom</span>
+          <input id="cnt-nom" type="text" class="glass-input" value="${escapeHtml(existing?.nom || '')}" />
+        </label>
+      </div>
+
+      <div class="form-grid-2">
+        <label class="field-col">
+          <span>Email (optionnel)</span>
+          <input id="cnt-email" type="email" class="glass-input" value="${escapeHtml(existing?.email || '')}" />
+        </label>
+        <label class="field-col">
+          <span>Modèle SMS préféré</span>
+          <select id="cnt-tpl" class="glass-select">
+            <option value="">Automatique</option>
+            ${templates
+              .map(
+                (tpl) =>
+                  `<option value="${escapeHtml(tpl.id)}" ${existing?.defaultTemplateId === tpl.id ? 'selected' : ''}>${escapeHtml(tpl.name)}</option>`
+              )
+              .join('')}
+          </select>
+        </label>
+      </div>
+
+      <label class="field-col">
+        <span>Note</span>
+        <input id="cnt-note" type="text" class="glass-input" value="${escapeHtml(existing?.note || '')}" />
+      </label>
+
+      <div class="modal-footer">
+        ${existing ? `<button type="button" class="glass-btn glass-btn-danger" id="btn-delete-contact">${t('delete')}</button>` : ''}
+        <button type="button" class="glass-btn" id="btn-modal-cancel">${t('cancel')}</button>
+        <button type="submit" class="glass-btn glass-btn-primary">💾 ${t('save')}</button>
+      </div>
+    </form>
+  `);
+
+  $('#btn-modal-close').onclick = closeModal;
+  $('#btn-modal-cancel').onclick = closeModal;
+
+  const delBtn = $('#btn-delete-contact');
+  if (delBtn && existing) {
+    delBtn.onclick = async () => {
+      app.store.appContacts = (app.store.appContacts || []).filter((c) => c.id !== existing.id);
+      app.store.phoneContacts = (app.store.phoneContacts || []).filter((c) => c.id !== existing.id);
+      await saveStore();
+      closeModal();
+      showToast('Contact supprimé');
+      renderApp();
+    };
+  }
+
+  $('#frm-contact').onsubmit = async (e) => {
+    e.preventDefault();
+    const record = {
+      id: existing?.id || `app_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      civilite: $('#cnt-civ').value,
+      prenom: $('#cnt-prenom').value.trim(),
+      nom: $('#cnt-nom').value.trim(),
+      phone: normalizePhone($('#cnt-phone').value, app.settings.defaultCountryCode),
+      email: $('#cnt-email').value.trim().toLowerCase(),
+      defaultTemplateId: $('#cnt-tpl').value,
+      note: $('#cnt-note').value.trim(),
+      source: existingPhone ? 'phone' : 'app',
+      updatedAt: Date.now()
+    };
+
+    const targetList = existingPhone ? app.store.phoneContacts : app.store.appContacts;
+    const idx = targetList.findIndex((c) => c.id === record.id);
+    if (idx >= 0) targetList[idx] = record;
+    else targetList.push(record);
+
+    if (linkToEventKey) {
+      app.store.eventContactLinks[linkToEventKey] = { contactId: record.id, updatedAt: Date.now() };
+    }
+
+    await saveStore();
+    closeModal();
+    showToast(existing ? 'Contact mis à jour ✓' : 'Contact ajouté au répertoire Babel Echo ✓');
+    renderApp();
+  };
+}
+
+/* -------------------- Lock Screen (Biometrics + PIN) -------------------- */
+
+function showLockScreen() {
+  if (!app.settings.pinHash && !app.settings.webauthnCredId) {
+    showToast('Configurez la biométrie ou un code PIN dans Paramètres → Sécurité.');
+    return;
+  }
+  app.pinBuffer = '';
+  $('#lock-screen').classList.remove('hidden');
+  $('#btn-unlock-bio').classList.toggle('hidden', !app.settings.webauthnCredId);
+  $('#lock-pin-area').classList.toggle('hidden', !app.settings.pinHash);
+  updatePinDisplay();
+}
+
+function updatePinDisplay() {
+  const filled = '● '.repeat(app.pinBuffer.length);
+  const empty = '○ '.repeat(Math.max(0, 4 - app.pinBuffer.length));
+  $('#lock-pin-display').textContent = (filled + empty).trim();
+}
+
+async function submitPinUnlock() {
+  const ok = await verifyPinHash(app.pinBuffer, app.settings.pinSalt, app.settings.pinHash);
+  if (ok) {
+    $('#lock-screen').classList.add('hidden');
+    app.pinBuffer = '';
+  } else {
+    app.pinBuffer = '';
+    updatePinDisplay();
+    showToast('Code PIN incorrect');
+  }
+}
+
+/* -------------------- View Event Binding -------------------- */
+
+function bindActiveViewEvents() {
+  // Relances View
+  $$('[data-rfilter]').forEach((btn) => {
+    btn.onclick = () => {
+      app.filterStatus = btn.dataset.rfilter;
+      renderApp();
+    };
+  });
+
+  $$('[data-viewmode]').forEach((btn) => {
+    btn.onclick = async () => {
+      app.settings.viewMode = btn.dataset.viewmode;
+      await saveSettings();
+      renderApp();
+    };
+  });
+
+  const searchInp = $('#inp-relance-search');
+  if (searchInp) {
+    searchInp.oninput = (e) => {
+      app.search = e.target.value;
+      renderApp();
+      const ref = $('#inp-relance-search');
+      if (ref) {
+        ref.focus();
+        ref.setSelectionRange(ref.value.length, ref.value.length);
+      }
+    };
+  }
+
+  const batchBtn = $('#btn-batch-prepare');
+  if (batchBtn) {
+    batchBtn.onclick = async () => {
+      const items = getEnrichedEvents({ respectHorizon: true }).filter(
+        (x) => x.status === 'to_prepare' && x.contact
+      );
+      for (const item of items) {
+        const prev = app.store.reminderStates[item.event.key] || {};
+        app.store.reminderStates[item.event.key] = {
+          ...prev,
+          templateId: item.template.id,
+          customBody: item.bodyPlain,
+          status: 'prepared',
+          preparedAt: Date.now(),
+          updatedAt: Date.now()
+        };
+      }
+      await saveStore();
+      showToast(`${items.length} relance(s) validée(s) et prêtes pour Android ✓`);
+      renderApp();
+    };
+  }
+
+  $$('[data-event-tpl]').forEach((sel) => {
+    sel.onchange = async () => {
+      const key = sel.dataset.eventTpl;
+      const prev = app.store.reminderStates[key] || {};
+      app.store.reminderStates[key] = {
+        ...prev,
+        templateId: sel.value,
+        customBody: '',
+        updatedAt: Date.now()
+      };
+      await saveStore();
+      renderApp();
+    };
+  });
+
+  $$('[data-mark-prepared]').forEach((btn) => {
+    btn.onclick = async () => {
+      const key = btn.dataset.markPrepared;
+      const item = getEnrichedEvents({ respectHorizon: false }).find((x) => x.event.key === key);
+      if (!item) return;
+      const prev = app.store.reminderStates[key] || {};
+      app.store.reminderStates[key] = {
+        ...prev,
+        templateId: item.template.id,
+        customBody: item.bodyPlain,
+        status: 'prepared',
+        preparedAt: Date.now(),
+        updatedAt: Date.now()
+      };
+      await saveStore();
+      showToast('SMS validé et synchronisé pour Android ✓');
+      renderApp();
+    };
+  });
+
+  $$('[data-toggle-sent]').forEach((btn) => {
+    btn.onclick = async () => {
+      const key = btn.dataset.toggleSent;
+      const prev = app.store.reminderStates[key] || {};
+      const nextStatus = prev.status === 'sent' ? 'to_prepare' : 'sent';
+      app.store.reminderStates[key] = {
+        ...prev,
+        status: nextStatus,
+        sentAt: nextStatus === 'sent' ? Date.now() : null,
+        updatedAt: Date.now()
+      };
+      await saveStore();
+      showToast(nextStatus === 'sent' ? 'Relance marquée comme envoyée ✓' : 'Relance remise à préparer');
+      renderApp();
+    };
+  });
+
+  $$('[data-open-sms-modal]').forEach((btn) => {
+    btn.onclick = () => openSmsCustomizeModal(btn.dataset.openSmsModal);
+  });
+
+  $$('[data-quick-sms]').forEach((btn) => {
+    btn.onclick = async () => {
+      const key = btn.dataset.quickSms;
+      const item = getEnrichedEvents({ respectHorizon: false }).find((x) => x.event.key === key);
+      if (!item?.contact) return;
+      const uri = buildSmsUri(item.contact.phone, item.bodyPlain, app.settings.defaultCountryCode);
+      const prev = app.store.reminderStates[key] || {};
+      app.store.reminderStates[key] = {
+        ...prev,
+        templateId: item.template.id,
+        status: 'sent',
+        channel: 'sms',
+        sentAt: Date.now(),
+        updatedAt: Date.now()
+      };
+      await saveStore();
+      window.location.href = uri;
+      showToast('SMS prêt dans l\'appli native · Marqué envoyé ✓');
+      renderApp();
+    };
+  });
+
+  $$('[data-quick-wa]').forEach((btn) => {
+    btn.onclick = async () => {
+      const key = btn.dataset.quickWa;
+      const item = getEnrichedEvents({ respectHorizon: false }).find((x) => x.event.key === key);
+      if (!item?.contact) return;
+      const url = buildWhatsAppUrl(item.contact.phone, item.bodyPlain, app.settings.defaultCountryCode);
+      const prev = app.store.reminderStates[key] || {};
+      app.store.reminderStates[key] = {
+        ...prev,
+        templateId: item.template.id,
+        status: 'sent',
+        channel: 'whatsapp',
+        sentAt: Date.now(),
+        updatedAt: Date.now()
+      };
+      await saveStore();
+      window.open(url, '_blank', 'noopener');
+      showToast('WhatsApp ouvert · Marqué envoyé ✓');
+      renderApp();
+    };
+  });
+
+  $$('[data-link-event]').forEach((btn) => {
+    btn.onclick = () => openLinkContactModal(btn.dataset.linkEvent);
+  });
+
+  // Agenda View
+  const agendaAddBtn = $('#btn-agenda-new-rdv');
+  if (agendaAddBtn) agendaAddBtn.onclick = () => openNewAppointmentModal('');
+
+  const ensureDedBtn = $('#btn-ensure-dedicated');
+  if (ensureDedBtn) {
+    ensureDedBtn.onclick = async () => {
+      try {
+        await ensureDedicatedCalendar();
+        await syncAllWithGoogle();
+      } catch (err) {
+        showToast(err.message);
+      }
+    };
+  }
+
+  $$('[data-toggle-cal]').forEach((chk) => {
+    chk.onchange = async () => {
+      const calId = chk.dataset.toggleCal;
+      const current = new Set(app.settings.selectedCalendarIds || getAllCalendars().map((c) => c.id));
+      if (chk.checked) current.add(calId);
+      else current.delete(calId);
+      app.settings.selectedCalendarIds = Array.from(current);
+      await saveSettings();
+      if (!app.settings.demoMode && getGoogleSession().connected) {
+        await syncAllWithGoogle();
+      } else {
+        renderApp();
+      }
+    };
+  });
+
+  // Contacts View
+  $$('[data-cfilter]').forEach((btn) => {
+    btn.onclick = () => {
+      app.contactSourceFilter = btn.dataset.cfilter;
+      renderApp();
+    };
+  });
+
+  const cntSearch = $('#inp-contact-search');
+  if (cntSearch) {
+    cntSearch.oninput = (e) => {
+      app.contactSearch = e.target.value;
+      renderApp();
+      const ref = $('#inp-contact-search');
+      if (ref) {
+        ref.focus();
+        ref.setSelectionRange(ref.value.length, ref.value.length);
+      }
+    };
+  }
+
+  const newCntBtn = $('#btn-new-app-contact');
+  if (newCntBtn) newCntBtn.onclick = () => openContactEditorModal(null);
+
+  const pickPhoneBtn = $('#btn-pick-phone-contacts');
+  if (pickPhoneBtn) {
+    pickPhoneBtn.onclick = async () => {
+      if (!isContactPickerSupported()) {
+        showToast('Le sélecteur natif fonctionne sur Chrome Android. Utilisez « Importer .vcf » sur PC.');
+        $('#inp-import-vcf').click();
+        return;
+      }
+      try {
+        const picked = await pickPhoneContacts(app.settings.defaultCountryCode);
+        if (!picked.length) return;
+        const map = new Map((app.store.phoneContacts || []).map((c) => [c.id, c]));
+        for (const c of picked) map.set(c.id, c);
+        app.store.phoneContacts = Array.from(map.values());
+        await saveStore();
+        showToast(`${picked.length} contact(s) importé(s) du téléphone ✓`);
+        renderApp();
+      } catch (err) {
+        showToast(`Import téléphone : ${err.message}`);
+      }
+    };
+  }
+
+  const importVcfBtn = $('#btn-import-vcf');
+  if (importVcfBtn) importVcfBtn.onclick = () => $('#inp-import-vcf').click();
+
+  $$('[data-rdv-from-contact]').forEach((btn) => {
+    btn.onclick = () => openNewAppointmentModal(btn.dataset.rdvFromContact);
+  });
+
+  $$('[data-edit-contact]').forEach((btn) => {
+    btn.onclick = () => openContactEditorModal(btn.dataset.editContact);
+  });
+
+  // Templates View
+  $$('[data-select-tpl]').forEach((btn) => {
+    btn.onclick = () => {
+      app.activeTemplateId = btn.dataset.selectTpl;
+      renderApp();
+    };
+  });
+
+  const addTplBtn = $('#btn-add-template');
+  if (addTplBtn) {
+    addTplBtn.onclick = async () => {
+      const id = 'tpl-' + Date.now();
+      app.store.templates.push({
+        id,
+        name: `Nouveau modèle ${app.store.templates.length + 1}`,
+        keywords: '',
+        isDefault: false,
+        body: 'Bonjour {{prenom}}, rappel de votre rendez-vous {{jour}} {{date}} à {{heure}} ({{adresse}}). {{signature}}'
+      });
+      app.store.templatesUpdatedAt = Date.now();
+      app.activeTemplateId = id;
+      await saveStore();
+      renderApp();
+    };
+  }
+
+  const tplBodyTa = $('#inp-tpl-body');
+  if (tplBodyTa) {
+    const sampleEv = getEnrichedEvents({ respectHorizon: false })[0]?.event || {
+      title: 'Bilan suivi — Sophie Laurent',
+      motif: 'bilan de suivi',
+      location: app.settings.defaultAddress || '14 rue des Lilas, Lyon',
+      start: new Date(Date.now() + 86400000).toISOString(),
+      end: new Date(Date.now() + 86400000 + 3600000).toISOString()
+    };
+    const sampleCnt = getMergedContacts()[0] || {
+      civilite: 'Mme',
+      prenom: 'Sophie',
+      nom: 'Laurent',
+      fullName: 'Sophie Laurent'
+    };
+
+    const refreshTplPreview = () => {
+      const plain = renderTemplateText(tplBodyTa.value, sampleEv, sampleCnt, app.settings, {
+        highlight: false,
+        lang: getLang()
+      });
+      const html = renderTemplateText(tplBodyTa.value, sampleEv, sampleCnt, app.settings, {
+        highlight: true,
+        lang: getLang()
+      });
+      const stats = analyzeSmsLength(plain);
+      $('#tpl-live-preview').innerHTML = html;
+      $('#lbl-tpl-stats').textContent = `${stats.length} car. · ${stats.segments} SMS${stats.isUnicode ? ' (Unicode)' : ''}`;
+    };
+
+    tplBodyTa.oninput = refreshTplPreview;
+
+    $$('[data-insert-tag]').forEach((btn) => {
+      btn.onclick = () => {
+        const tag = btn.dataset.insertTag;
+        const start = tplBodyTa.selectionStart ?? tplBodyTa.value.length;
+        const end = tplBodyTa.selectionEnd ?? tplBodyTa.value.length;
+        tplBodyTa.value = tplBodyTa.value.slice(0, start) + tag + tplBodyTa.value.slice(end);
+        tplBodyTa.focus();
+        tplBodyTa.setSelectionRange(start + tag.length, start + tag.length);
+        refreshTplPreview();
+      };
+    });
+  }
+
+  const saveTplBtn = $('#btn-save-template');
+  if (saveTplBtn) {
+    saveTplBtn.onclick = async () => {
+      const tpl = app.store.templates.find((x) => x.id === app.activeTemplateId);
+      if (!tpl) return;
+      tpl.name = $('#inp-tpl-name').value.trim() || 'Modèle sans nom';
+      tpl.keywords = $('#inp-tpl-keywords').value.trim();
+      tpl.body = $('#inp-tpl-body').value;
+      const isDef = $('#chk-tpl-default').checked;
+      if (isDef) {
+        for (const item of app.store.templates) item.isDefault = item.id === tpl.id;
+      } else {
+        tpl.isDefault = false;
+      }
+      app.store.templatesUpdatedAt = Date.now();
+      await saveStore();
+      showToast('Modèle enregistré et synchronisé ✓');
+      renderApp();
+    };
+  }
+
+  const delTplBtn = $('#btn-delete-template');
+  if (delTplBtn) {
+    delTplBtn.onclick = async () => {
+      if (app.store.templates.length <= 1) return;
+      app.store.templates = app.store.templates.filter((x) => x.id !== app.activeTemplateId);
+      app.activeTemplateId = app.store.templates[0].id;
+      app.store.templatesUpdatedAt = Date.now();
+      await saveStore();
+      showToast('Modèle supprimé');
+      renderApp();
+    };
+  }
+
+  // Settings View (Dedicated screens + Babel Flickr Appearance & Language)
+  $$('[data-stab-inline]').forEach((btn) => {
+    btn.onclick = () => {
+      app.settingsTab = btn.dataset.stabInline;
+      app.openDropdown = null;
+      if (app.settingsTab === 'appearance' && !app.bingImageUrl) {
+        fetchBingDailyImage().then(() => {
+          if (app.nav === 'settings' && app.settingsTab === 'appearance') renderApp();
+        });
+      }
+      renderApp();
+    };
+  });
+
+  $$('[data-dd-toggle]').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const dd = btn.dataset.ddToggle;
+      app.openDropdown = app.openDropdown === dd ? null : dd;
+      renderApp();
+    };
+  });
+
+  $$('[data-dd-pick]').forEach((btn) => {
+    btn.onclick = async (e) => {
+      e.stopPropagation();
+      const kind = btn.dataset.ddPick;
+      const val = btn.dataset.ddVal;
+      app.openDropdown = null;
+      if (kind === 'theme') {
+        app.settings.theme = val;
+        await saveSettings();
+        applyThemeAndAppearance();
+        renderApp();
+      } else if (kind === 'lang') {
+        app.settings.lang = val;
+        setLang(val);
+        await saveSettings();
+        renderApp();
+      } else if (kind === 'accent') {
+        app.settings.accent = val;
+        await saveSettings();
+        applyThemeAndAppearance();
+        renderApp();
+      }
+    };
+  });
+
+  const selDefCal = $('#sel-default-cal');
+  if (selDefCal) {
+    selDefCal.onchange = async () => {
+      app.settings.defaultTargetCalendarId = selDefCal.value;
+      const set = new Set(app.settings.selectedCalendarIds || getAllCalendars().map((c) => c.id));
+      set.add(selDefCal.value);
+      app.settings.selectedCalendarIds = Array.from(set);
+      await saveSettings();
+      showToast('Calendrier par défaut mis à jour ✓');
+      renderApp();
+    };
+  }
+
+  const btnCreateCal = $('#btn-create-new-cal');
+  if (btnCreateCal) {
+    btnCreateCal.onclick = async () => {
+      const name = $('#inp-new-cal-name')?.value.trim();
+      const setAsDefault = Boolean($('#chk-new-cal-default')?.checked);
+      if (!name) {
+        showToast('Saisissez un nom pour le nouveau calendrier.');
+        return;
+      }
+      try {
+        let createdCal;
+        if (!app.settings.demoMode && getGoogleSession().connected) {
+          createdCal = await createNamedGoogleCalendar(name);
+        } else {
+          createdCal = {
+            id: 'cal_' + Date.now(),
+            summary: name,
+            description: 'Calendrier créé depuis Babel Echo',
+            primary: false,
+            backgroundColor: '#a855f7',
+            accessRole: 'owner',
+            writable: true,
+            isDedicated: name.toLowerCase() === APP_CONFIG.dedicatedCalendarName.toLowerCase()
+          };
+        }
+        app.store.calendarsCache = [...(app.store.calendarsCache || []), createdCal];
+        const set = new Set(app.settings.selectedCalendarIds || []);
+        set.add(createdCal.id);
+        app.settings.selectedCalendarIds = Array.from(set);
+        if (setAsDefault) app.settings.defaultTargetCalendarId = createdCal.id;
+        await saveSettings();
+        await saveStore();
+        showToast(`Calendrier « ${name} » créé ✓`);
+        renderApp();
+      } catch (err) {
+        showToast(`Erreur création calendrier : ${err.message}`);
+      }
+    };
+  }
+
+  const btnCopyAppUrl = $('#btn-copy-app-url');
+  if (btnCopyAppUrl) {
+    btnCopyAppUrl.onclick = () => {
+      const url =
+        window.location.protocol.startsWith('http') && !window.location.hostname.includes('localhost')
+          ? window.location.origin + window.location.pathname
+          : 'https://patrice-dardoize.github.io/babel-echo/';
+      navigator.clipboard?.writeText(url).catch(() => {});
+      showToast('Lien copié dans le presse-papiers 📋');
+    };
+  }
+
+  const setConnectBtn = $('#btn-set-google-connect');
+  if (setConnectBtn) {
+    setConnectBtn.onclick = async () => {
+      const cid = $('#inp-google-client-id')?.value.trim();
+      if (cid) {
+        app.settings.googleClientId = cid;
+        await saveSettings();
+      }
+      await syncAllWithGoogle({ interactive: true });
+    };
+  }
+
+  const setDisconnectBtn = $('#btn-set-google-disconnect');
+  if (setDisconnectBtn) {
+    setDisconnectBtn.onclick = async () => {
+      await disconnectGoogle();
+      showToast('Compte Google déconnecté');
+      renderApp();
+    };
+  }
+
+  const chkDrive = $('#chk-drive-sync');
+  if (chkDrive) {
+    chkDrive.onchange = async () => {
+      app.settings.driveSyncEnabled = chkDrive.checked;
+      await saveSettings();
+    };
+  }
+
+  const toggleDemoBtn = $('#btn-toggle-demo');
+  if (toggleDemoBtn) {
+    toggleDemoBtn.onclick = async () => {
+      app.settings.demoMode = !app.settings.demoMode;
+      app.store = app.settings.demoMode ? buildDemoDataset() : createEmptyStore();
+      app.settings.selectedCalendarIds = app.settings.demoMode
+        ? app.store.calendarsCache.map((c) => c.id)
+        : [];
+      await saveSettings();
+      await saveStore({ pushDrive: false });
+      showToast(app.settings.demoMode ? 'Données de démonstration chargées' : 'Mode démo désactivé');
+      renderApp();
+    };
+  }
+
+  $$('[data-wp]').forEach((btn) => {
+    btn.onclick = async () => {
+      app.settings.customWallpaper = null;
+      app.settings.wallpaper = btn.dataset.wp;
+      await saveSettings();
+      applyThemeAndAppearance();
+      renderApp();
+    };
+  });
+
+  const btnRefreshBing = $('#btn-refresh-bing');
+  if (btnRefreshBing) {
+    btnRefreshBing.onclick = async () => {
+      showToast('Actualisation de la photo du jour Bing…');
+      const url = await fetchBingDailyImage(true);
+      if (url) {
+        app.settings.customWallpaper = null;
+        app.settings.wallpaper = 'wp-bing';
+        await saveSettings();
+        applyThemeAndAppearance();
+        showToast('Photo du jour Bing actualisée ✓');
+      } else {
+        showToast('Impossible de récupérer la photo Bing hors-ligne');
+      }
+      renderApp();
+    };
+  }
+
+  const btnCustomWp = $('#btn-custom-wp');
+  if (btnCustomWp) btnCustomWp.onclick = () => $('#inp-custom-wp').click();
+
+  const btnResetWp = $('#btn-reset-wp');
+  if (btnResetWp) {
+    btnResetWp.onclick = async () => {
+      app.settings.customWallpaper = null;
+      if (!app.settings.wallpaper || app.settings.wallpaper === 'custom') {
+        app.settings.wallpaper = 'wp-aurora';
+      }
+      await saveSettings();
+      applyThemeAndAppearance();
+      showToast('Fond d\'écran réinitialisé ✓');
+      renderApp();
+    };
+  }
+
+  const btnTestLock = $('#btn-test-lock');
+  if (btnTestLock) btnTestLock.onclick = showLockScreen;
+
+  const btnCopyDiag = $('#btn-copy-diag');
+  if (btnCopyDiag) {
+    btnCopyDiag.onclick = () => {
+      const diag = [
+        `${APP_CONFIG.appName} v${APP_CONFIG.appVersion} (${APP_CONFIG.buildTag})`,
+        `URL: ${window.location.href}`,
+        `UA: ${navigator.userAgent}`,
+        `Standalone: ${window.matchMedia('(display-mode: standalone)').matches}`,
+        `ContactPicker: ${isContactPickerSupported()}`,
+        `WebAuthn: ${isWebAuthnSupported()}`,
+        `Google: ${getGoogleSession().connected ? getGoogleSession().email || 'connected' : 'disconnected'}`
+      ].join('\n');
+      navigator.clipboard?.writeText(diag).catch(() => {});
+      showToast('Diagnostic copié dans le presse-papiers 📋');
+    };
+  }
+
+  const btnSaveDefaults = $('#btn-save-defaults');
+  if (btnSaveDefaults) {
+    btnSaveDefaults.onclick = async () => {
+      app.settings.signature = $('#inp-set-signature').value.trim();
+      app.settings.defaultCountryCode = $('#inp-set-cc').value.trim() || '+33';
+      app.settings.defaultAddress = $('#inp-set-address').value.trim();
+      app.settings.sourcePriority = $('#sel-source-priority').value.split(',');
+      await saveSettings();
+      await saveStore();
+      showToast('Préférences enregistrées ✓');
+      renderApp();
+    };
+  }
+
+  const btnBio = $('#btn-setup-bio');
+  if (btnBio) {
+    btnBio.onclick = async () => {
+      if (!isWebAuthnSupported()) {
+        showToast('Biométrie non disponible dans ce contexte (HTTPS requis)');
+        return;
+      }
+      try {
+        const credId = await registerBiometric(getGoogleSession().email || 'babel-echo-user');
+        app.settings.webauthnCredId = credId;
+        await saveSettings();
+        showToast('Biométrie activée ✓');
+        renderApp();
+      } catch (err) {
+        showToast(`Biométrie : ${err.message}`);
+      }
+    };
+  }
+
+  const btnPin = $('#btn-setup-pin');
+  if (btnPin) {
+    btnPin.onclick = async () => {
+      const pin = window.prompt('Entrez un nouveau code PIN à 4 chiffres :');
+      if (!pin || !/^\d{4}$/.test(pin.trim())) {
+        if (pin !== null) showToast('Le code PIN doit comporter exactement 4 chiffres.');
+        return;
+      }
+      const { salt, hash } = await hashPin(pin.trim());
+      app.settings.pinSalt = salt;
+      app.settings.pinHash = hash;
+      await saveSettings();
+      showToast('Code PIN configuré ✓');
+      renderApp();
+    };
+  }
+
+  const btnClearSec = $('#btn-clear-security');
+  if (btnClearSec) {
+    btnClearSec.onclick = async () => {
+      app.settings.pinHash = null;
+      app.settings.pinSalt = null;
+      app.settings.webauthnCredId = null;
+      await saveSettings();
+      showToast('Verrouillage désactivé');
+      renderApp();
+    };
+  }
+
+  const btnExp = $('#btn-export-json');
+  if (btnExp) {
+    btnExp.onclick = () => {
+      const data = {
+        exportedAt: new Date().toISOString(),
+        app: 'Babel Echo',
+        version: APP_CONFIG.appVersion,
+        settings: { ...app.settings, pinHash: null, pinSalt: null, webauthnCredId: null },
+        store: app.store
+      };
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `babel-echo-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Sauvegarde JSON exportée ✓');
+    };
+  }
+
+  const btnImp = $('#btn-import-json');
+  if (btnImp) btnImp.onclick = () => $('#inp-import-json').click();
+
+  const btnInstall = $('#btn-install-pwa');
+  if (btnInstall && app.deferredInstallPrompt) {
+    btnInstall.onclick = async () => {
+      app.deferredInstallPrompt.prompt();
+      await app.deferredInstallPrompt.userChoice;
+      app.deferredInstallPrompt = null;
+      renderApp();
+    };
+  }
+}
+
+/* -------------------- Master Render -------------------- */
+
+function renderApp() {
+  renderShellChrome();
+  const container = $('#view-content');
+  if (app.nav === 'relances') container.innerHTML = renderRelancesView();
+  else if (app.nav === 'agenda') container.innerHTML = renderAgendaView();
+  else if (app.nav === 'contacts') container.innerHTML = renderContactsView();
+  else if (app.nav === 'templates') container.innerHTML = renderTemplatesView();
+  else container.innerHTML = renderSettingsView();
+
+  bindActiveViewEvents();
+}
+
+/* -------------------- Global Event Wiring & Bootstrap -------------------- */
+
+function bindGlobalEvents() {
+  const toggleSidebarCollapse = async () => {
+    app.settings.navCollapsed = !app.settings.navCollapsed;
+    await saveSettings();
+    applyThemeAndAppearance();
+    renderShellChrome();
+  };
+
+  $('#btn-brand-home').onclick = toggleSidebarCollapse;
+  $('#btn-nav-collapse').onclick = toggleSidebarCollapse;
+
+  $('#status-pill').onclick = () => {
+    app.nav = 'settings';
+    app.settingsTab = 'google';
+    renderApp();
+  };
+
+  document.addEventListener('click', () => {
+    if (app.openDropdown) {
+      app.openDropdown = null;
+      renderApp();
+    }
+  });
+
+  $('#sel-horizon').onchange = async (e) => {
+    app.settings.horizon = e.target.value;
+    await saveSettings();
+    renderApp();
+  };
+
+  $('#btn-top-new-rdv').onclick = () => openNewAppointmentModal('');
+  $('#btn-sync').onclick = () => syncAllWithGoogle({ interactive: !getGoogleSession().connected });
+  $('#btn-lock').onclick = showLockScreen;
+
+  $('#btn-demo-connect-google').onclick = () => syncAllWithGoogle({ interactive: true });
+  $('#btn-demo-exit').onclick = async () => {
+    app.settings.demoMode = false;
+    app.store = createEmptyStore();
+    await saveSettings();
+    await saveStore({ pushDrive: false });
+    showToast('Mode démo quitté — espace prêt pour vos propres données');
+    renderApp();
+  };
+
+  // Close modal when clicking backdrop
+  $('#modal-backdrop').onclick = (e) => {
+    if (e.target.id === 'modal-backdrop') closeModal();
+  };
+
+  // File Inputs
+  $('#inp-custom-wp').onchange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      app.settings.customWallpaper = reader.result;
+      app.settings.wallpaper = 'custom';
+      await saveSettings();
+      applyThemeAndAppearance();
+      showToast('Fond d\'écran personnalisé appliqué ✓');
+      renderApp();
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  $('#inp-import-json').onchange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const parsed = JSON.parse(reader.result);
+        if (parsed.store) app.store = { ...createEmptyStore(), ...parsed.store };
+        if (parsed.settings) {
+          app.settings = {
+            ...app.settings,
+            ...parsed.settings,
+            pinHash: app.settings.pinHash,
+            pinSalt: app.settings.pinSalt,
+            webauthnCredId: app.settings.webauthnCredId
+          };
+        }
+        await saveSettings();
+        await saveStore();
+        applyThemeAndAppearance();
+        showToast('Sauvegarde restaurée ✓');
+        renderApp();
+      } catch {
+        showToast('Fichier JSON invalide');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  $('#inp-import-vcf').onchange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const imported = parseVCard(reader.result, app.settings.defaultCountryCode);
+      if (!imported.length) {
+        showToast('Aucun contact valide trouvé dans ce fichier .vcf');
+        return;
+      }
+      const map = new Map((app.store.phoneContacts || []).map((c) => [c.id, c]));
+      for (const c of imported) map.set(c.id, c);
+      app.store.phoneContacts = Array.from(map.values());
+      await saveStore();
+      showToast(`${imported.length} contact(s) importé(s) depuis .vcf ✓`);
+      renderApp();
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  // Lock Screen Controls
+  $('#btn-unlock-bio').onclick = async () => {
+    try {
+      const ok = await verifyBiometric(app.settings.webauthnCredId);
+      if (ok) $('#lock-screen').classList.add('hidden');
+    } catch {
+      showToast('Authentification biométrique annulée');
+    }
+  };
+
+  $$('.pin-key[data-digit]').forEach((btn) => {
+    btn.onclick = () => {
+      if (app.pinBuffer.length >= 4) return;
+      app.pinBuffer += btn.dataset.digit;
+      updatePinDisplay();
+      if (app.pinBuffer.length === 4) submitPinUnlock();
+    };
+  });
+  $('#btn-pin-back').onclick = () => {
+    app.pinBuffer = app.pinBuffer.slice(0, -1);
+    updatePinDisplay();
+  };
+  $('#btn-pin-submit').onclick = submitPinUnlock;
+
+  // PWA Install Prompt
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    app.deferredInstallPrompt = e;
+    renderApp();
+  });
+
+  window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
+    if (app.settings.theme === 'auto') applyThemeAndAppearance();
+  });
+}
+
+async function init() {
+  const savedSettings = await kvGet(KV_SETTINGS, null);
+  app.settings = { ...DEFAULT_SETTINGS, ...(savedSettings || {}) };
+
+  let savedStore = await kvGet(KV_STORE, null);
+  if (!savedStore) {
+    savedStore = app.settings.demoMode ? buildDemoDataset() : createEmptyStore();
+    if (app.settings.demoMode && !app.settings.selectedCalendarIds?.length) {
+      app.settings.selectedCalendarIds = savedStore.calendarsCache.map((c) => c.id);
+    }
+    await kvSet(KV_SETTINGS, app.settings);
+    await kvSet(KV_STORE, savedStore);
+  }
+  app.store = { ...createEmptyStore(), ...savedStore };
+
+  const cachedBing = await kvGet(BING_CACHE_KEY, null);
+  if (cachedBing?.url) app.bingImageUrl = cachedBing.url;
+
+  setLang(app.settings.lang);
+  applyThemeAndAppearance();
+  bindGlobalEvents();
+  fetchBingDailyImage().then((url) => {
+    if (url && app.nav === 'settings' && app.settingsTab === 'appearance') {
+      const tile = document.querySelector('.wp-tile[data-wp="wp-bing"]');
+      if (tile) tile.style.backgroundImage = `url("${url}")`;
+    }
+  });
+
+  await restoreGoogleSession(app.settings.googleClientId);
+  renderApp();
+
+  // Register Service Worker for offline PWA
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  // Silent background refresh when already signed into Google
+  if (!app.settings.demoMode && getGoogleSession().connected && navigator.onLine) {
+    syncAllWithGoogle({ interactive: false });
+  }
+}
+
+init();

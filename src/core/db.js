@@ -1,0 +1,120 @@
+import { APP_CONFIG } from '../config.js';
+
+const DB_NAME = 'babel_echo_db';
+const DB_VERSION = 1;
+const STORE_KV = 'kv';
+
+function openDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE_KV)) {
+        db.createObjectStore(STORE_KV);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function kvGet(key, fallback = null) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_KV, 'readonly');
+    const req = tx.objectStore(STORE_KV).get(key);
+    req.onsuccess = () => resolve(req.result !== undefined ? req.result : fallback);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function kvSet(key, value) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_KV, 'readwrite');
+    const req = tx.objectStore(STORE_KV).put(value, key);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function kvDel(key) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_KV, 'readwrite');
+    const req = tx.objectStore(STORE_KV).delete(key);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export const DEFAULT_TEMPLATES = [
+  {
+    id: 'tpl-rappel-j1',
+    name: 'Rappel J-1 standard',
+    keywords: '',
+    isDefault: true,
+    body: "Bonjour {{prenom}}, je vous rappelle votre rendez-vous ({{motif}}) {{jour}} {{date}} à {{heure}} au {{adresse}}. Merci de me prévenir en cas d'empêchement. {{signature}}"
+  },
+  {
+    id: 'tpl-premier-rdv',
+    name: '1er RDV + Accès',
+    keywords: '1er, premier, initial, découverte',
+    isDefault: false,
+    body: 'Bonjour {{civilite}} {{nom}}, petit rappel pour notre premier rendez-vous {{jour}} {{date}} à {{heure}} ({{adresse}}). À très bientôt ! {{signature}}'
+  },
+  {
+    id: 'tpl-court',
+    name: 'Confirmation courte',
+    keywords: 'bilan, contrôle, suivi, point',
+    isDefault: false,
+    body: 'Bonjour {{prenom}}, confirmation de votre RDV {{jour}} {{date}} à {{heure}} ({{adresse}}). À bientôt ! {{signature}}'
+  }
+];
+
+export const DEFAULT_SETTINGS = {
+  lang: 'auto',
+  theme: 'auto',
+  accent: 'emerald', // 'emerald' (cyan-emerald) | 'pink' (Babel classic cyan-pink)
+  wallpaper: 'wp-aurora',
+  customWallpaper: null,
+  viewMode: 'cards', // 'cards' | 'list' | 'compact'
+  navCollapsed: false,
+  settingsMenuOpen: true,
+  horizon: 'week', // 'today' | 'tomorrow' | '3days' | 'week' | '14days'
+  defaultCountryCode: '+33',
+  signature: '',
+  defaultAddress: '',
+  defaultDurationMin: 60,
+  sourcePriority: ['app', 'google', 'phone'],
+  googleClientId: APP_CONFIG.googleClientId,
+  driveSyncEnabled: true,
+  dedicatedCalendarId: null,
+  defaultTargetCalendarId: null,
+  selectedCalendarIds: [],
+  demoMode: true,
+  pinHash: null,
+  pinSalt: null,
+  webauthnCredId: null
+};
+
+export function createEmptyStore() {
+  return {
+    version: 1,
+    updatedAt: Date.now(),
+    appContacts: [],
+    phoneContacts: [],
+    googleContactsCache: [],
+    templates: DEFAULT_TEMPLATES.map((t) => ({ ...t })),
+    // Manual contact links: { [eventKey]: { contactId, updatedAt } }
+    eventContactLinks: {},
+    // Learned alias -> contactId: { [normalizedPhrase]: { contactId, updatedAt } }
+    learnedAliases: {},
+    // Reminder states: { [eventKey]: { status: 'to_prepare'|'prepared'|'sent', templateId, customBody, channel, sentAt, preparedAt, updatedAt } }
+    reminderStates: {},
+    // Local appointments (used in offline/demo mode or before Google connection)
+    localEvents: [],
+    googleEventsCache: [],
+    calendarsCache: []
+  };
+}
