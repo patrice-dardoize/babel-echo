@@ -147,6 +147,9 @@ function scheduleCloudAutoSave() {
 async function saveSettings({ pushCloud = false } = {}) {
   app.settings.addressTags = getNormalizedAddressTags(app.settings);
   app.settings.defaultAddress = getDefaultAddressValue(app.settings);
+  if (pushCloud) {
+    app.settings.sharedPrefsUpdatedAt = Date.now();
+  }
   await kvSet(KV_SETTINGS, app.settings);
   if (pushCloud) scheduleCloudAutoSave();
 }
@@ -158,23 +161,41 @@ async function saveStore({ pushDrive = true } = {}) {
 }
 
 function buildDrivePayload() {
+  const activeCalId =
+    app.settings.defaultTargetCalendarId ||
+    (Array.isArray(app.settings.selectedCalendarIds) && app.settings.selectedCalendarIds[0]) ||
+    null;
+  const cleanCalId =
+    activeCalId && !String(activeCalId).startsWith('demo-') && !String(activeCalId).startsWith('local-')
+      ? activeCalId
+      : null;
+
   return {
-    version: 1,
-    updatedAt: app.store.updatedAt || Date.now(),
+    version: 2,
+    updatedAt: app.store.updatedAt || 0,
     appContacts: app.store.appContacts || [],
     phoneContacts: app.store.phoneContacts || [],
     templates: app.store.templates || [],
-    templatesUpdatedAt: app.store.templatesUpdatedAt || Date.now(),
+    templatesUpdatedAt: app.store.templatesUpdatedAt || 0,
     eventContactLinks: app.store.eventContactLinks || {},
     learnedAliases: app.store.learnedAliases || {},
     reminderStates: app.store.reminderStates || {},
     sharedPrefs: {
+      defaultTargetCalendarId: cleanCalId,
+      selectedCalendarIds: cleanCalId ? [cleanCalId] : [],
       signature: app.settings.signature || '',
       defaultAddress: getDefaultAddressValue(app.settings),
       addressTags: getNormalizedAddressTags(app.settings),
       defaultCountryCode: app.settings.defaultCountryCode || '+33',
       sourcePriority: app.settings.sourcePriority || ['app', 'google', 'phone'],
-      updatedAt: Date.now()
+      horizon: app.settings.horizon || 'week',
+      defaultDurationMin: app.settings.defaultDurationMin || 60,
+      lang: app.settings.lang || 'auto',
+      theme: app.settings.theme || 'auto',
+      accent: app.settings.accent || 'emerald',
+      wallpaper: app.settings.wallpaper === 'custom' ? 'wp-aurora' : app.settings.wallpaper || 'wp-aurora',
+      viewMode: app.settings.viewMode || 'cards',
+      updatedAt: app.settings.sharedPrefsUpdatedAt || 0
     }
   };
 }
@@ -183,23 +204,49 @@ function applyMergedCloudPayload(merged) {
   app.store.appContacts = merged.appContacts || [];
   app.store.phoneContacts = merged.phoneContacts || [];
   if (merged.templates?.length) app.store.templates = merged.templates;
-  app.store.templatesUpdatedAt = merged.templatesUpdatedAt || Date.now();
+  app.store.templatesUpdatedAt = merged.templatesUpdatedAt || 0;
   app.store.eventContactLinks = merged.eventContactLinks || {};
   app.store.learnedAliases = merged.learnedAliases || {};
   app.store.reminderStates = merged.reminderStates || {};
-  if (merged.sharedPrefs) {
-    if (!app.settings.signature && merged.sharedPrefs.signature) {
-      app.settings.signature = merged.sharedPrefs.signature;
+
+  const prefs = merged.sharedPrefs;
+  if (prefs && (prefs.updatedAt || 0) >= (app.settings.sharedPrefsUpdatedAt || 0)) {
+    if (prefs.defaultTargetCalendarId) {
+      app.settings.defaultTargetCalendarId = prefs.defaultTargetCalendarId;
+      app.settings.selectedCalendarIds = [prefs.defaultTargetCalendarId];
     }
-    if (Array.isArray(merged.sharedPrefs.addressTags) && merged.sharedPrefs.addressTags.length) {
-      app.settings.addressTags = getNormalizedAddressTags({
-        addressTags: merged.sharedPrefs.addressTags
-      });
+    if (typeof prefs.signature === 'string') {
+      app.settings.signature = prefs.signature;
+    }
+    if (typeof prefs.defaultCountryCode === 'string' && prefs.defaultCountryCode.trim()) {
+      app.settings.defaultCountryCode = prefs.defaultCountryCode;
+    }
+    if (Array.isArray(prefs.addressTags) && prefs.addressTags.length) {
+      app.settings.addressTags = getNormalizedAddressTags({ addressTags: prefs.addressTags });
       app.settings.defaultAddress = getDefaultAddressValue(app.settings);
-    } else if (!app.settings.defaultAddress && merged.sharedPrefs.defaultAddress) {
-      app.settings.defaultAddress = merged.sharedPrefs.defaultAddress;
+    } else if (typeof prefs.defaultAddress === 'string' && prefs.defaultAddress) {
+      app.settings.defaultAddress = prefs.defaultAddress;
       app.settings.addressTags = getNormalizedAddressTags(app.settings);
     }
+    if (Array.isArray(prefs.sourcePriority) && prefs.sourcePriority.length) {
+      app.settings.sourcePriority = prefs.sourcePriority;
+    }
+    if (prefs.horizon) app.settings.horizon = prefs.horizon;
+    if (prefs.defaultDurationMin) app.settings.defaultDurationMin = prefs.defaultDurationMin;
+    if (prefs.lang) {
+      app.settings.lang = prefs.lang;
+      setLang(app.settings.lang);
+    }
+    if (prefs.theme) app.settings.theme = prefs.theme;
+    if (prefs.accent) app.settings.accent = prefs.accent;
+    if (prefs.wallpaper && !app.settings.customWallpaper) {
+      app.settings.wallpaper = prefs.wallpaper;
+    }
+    if (prefs.viewMode) app.settings.viewMode = prefs.viewMode;
+    if (prefs.updatedAt) {
+      app.settings.sharedPrefsUpdatedAt = prefs.updatedAt;
+    }
+    applyThemeAndAppearance();
   }
 }
 
@@ -495,8 +542,12 @@ async function syncAllWithGoogle({ interactive = false } = {}) {
     }
 
     // Leaving demo mode cleanly when connecting Google for the first time
+    // Reset local timestamps to 0 so cloud settings/templates/calendar win immediately on a fresh device
     if (app.settings.demoMode) {
       app.settings.demoMode = false;
+      app.settings.defaultTargetCalendarId = null;
+      app.settings.selectedCalendarIds = [];
+      app.settings.sharedPrefsUpdatedAt = 0;
       app.store = createEmptyStore();
     }
 
@@ -2939,7 +2990,7 @@ function bindActiveViewEvents() {
   $$('[data-viewmode]').forEach((btn) => {
     btn.onclick = async () => {
       app.settings.viewMode = btn.dataset.viewmode;
-      await saveSettings();
+      await saveSettings({ pushCloud: true });
       renderApp();
     };
   });
@@ -3304,27 +3355,27 @@ function bindActiveViewEvents() {
       app.openDropdown = null;
       if (kind === 'theme') {
         app.settings.theme = val;
-        await saveSettings();
+        await saveSettings({ pushCloud: true });
         applyThemeAndAppearance();
         renderApp();
       } else if (kind === 'lang') {
         app.settings.lang = val;
         setLang(val);
-        await saveSettings();
+        await saveSettings({ pushCloud: true });
         renderApp();
       } else if (kind === 'accent') {
         app.settings.accent = val;
-        await saveSettings();
+        await saveSettings({ pushCloud: true });
         applyThemeAndAppearance();
         renderApp();
       } else if (kind === 'horizon') {
         app.settings.horizon = val;
-        await saveSettings();
+        await saveSettings({ pushCloud: true });
         renderApp();
       } else if (kind === 'calendar') {
         app.settings.defaultTargetCalendarId = val;
         app.settings.selectedCalendarIds = [val];
-        await saveSettings();
+        await saveSettings({ pushCloud: true });
         const pickedCal = getAllCalendars().find((c) => c.id === val);
         showToast(`Calendrier synchronisé : « ${pickedCal?.summary || val} » ✓`);
         if (!app.settings.demoMode && getGoogleSession().connected) {
@@ -3363,7 +3414,7 @@ function bindActiveViewEvents() {
         app.store.calendarsCache = [...(app.store.calendarsCache || []), createdCal];
         app.settings.defaultTargetCalendarId = createdCal.id;
         app.settings.selectedCalendarIds = [createdCal.id];
-        await saveSettings();
+        await saveSettings({ pushCloud: true });
         await saveStore();
         showToast(`Calendrier « ${name} » créé et sélectionné ✓`);
         if (!app.settings.demoMode && getGoogleSession().connected) {
@@ -3639,7 +3690,7 @@ function bindActiveViewEvents() {
     btn.onclick = async () => {
       app.settings.customWallpaper = null;
       app.settings.wallpaper = btn.dataset.wp;
-      await saveSettings();
+      await saveSettings({ pushCloud: true });
       applyThemeAndAppearance();
       renderApp();
     };
@@ -3653,7 +3704,7 @@ function bindActiveViewEvents() {
       if (url) {
         app.settings.customWallpaper = null;
         app.settings.wallpaper = 'wp-bing';
-        await saveSettings();
+        await saveSettings({ pushCloud: true });
         applyThemeAndAppearance();
         showToast('Photo du jour Bing actualisée ✓');
       } else {
@@ -3673,7 +3724,7 @@ function bindActiveViewEvents() {
       if (!app.settings.wallpaper || app.settings.wallpaper === 'custom') {
         app.settings.wallpaper = 'wp-aurora';
       }
-      await saveSettings();
+      await saveSettings({ pushCloud: true });
       applyThemeAndAppearance();
       showToast('Fond d\'écran réinitialisé ✓');
       renderApp();

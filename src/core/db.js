@@ -106,6 +106,7 @@ export const DEFAULT_SETTINGS = {
   dedicatedCalendarId: null,
   defaultTargetCalendarId: null,
   selectedCalendarIds: [],
+  sharedPrefsUpdatedAt: 0,
   demoMode: true,
   pinHash: null,
   pinSalt: null,
@@ -115,11 +116,12 @@ export const DEFAULT_SETTINGS = {
 export function createEmptyStore() {
   return {
     version: 1,
-    updatedAt: Date.now(),
+    updatedAt: 0,
     appContacts: [],
     phoneContacts: [],
     googleContactsCache: [],
     templates: DEFAULT_TEMPLATES.map((t) => ({ ...t })),
+    templatesUpdatedAt: 0,
     // Manual contact links: { [eventKey]: { contactId, updatedAt } }
     eventContactLinks: {},
     // Learned alias -> contactId: { [normalizedPhrase]: { contactId, updatedAt } }

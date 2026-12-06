@@ -81,24 +81,35 @@ export function mergeSyncedPayloads(local, remote) {
     return out;
   };
 
+  const remoteTplTs = remote.templatesUpdatedAt || 0;
+  const localTplTs = local.templatesUpdatedAt || 0;
+  const useRemoteTemplates =
+    Array.isArray(remote.templates) &&
+    remote.templates.length > 0 &&
+    (remoteTplTs > localTplTs || (remoteTplTs === localTplTs && localTplTs === 0));
+
+  const remotePrefsTs = remote.sharedPrefs?.updatedAt || 0;
+  const localPrefsTs = local.sharedPrefs?.updatedAt || 0;
+  const useRemotePrefs =
+    Boolean(remote.sharedPrefs) &&
+    (remotePrefsTs > localPrefsTs || (remotePrefsTs === localPrefsTs && localPrefsTs === 0));
+
   return {
     version: 1,
     updatedAt: Math.max(local.updatedAt || 0, remote.updatedAt || 0),
     appContacts: mergeById(local.appContacts, remote.appContacts),
     phoneContacts: mergeById(local.phoneContacts, remote.phoneContacts),
-    templates:
-      (remote.templatesUpdatedAt || 0) > (local.templatesUpdatedAt || 0)
-        ? remote.templates
-        : local.templates?.length
-          ? local.templates
-          : remote.templates || [],
-    templatesUpdatedAt: Math.max(local.templatesUpdatedAt || 0, remote.templatesUpdatedAt || 0),
+    templates: useRemoteTemplates
+      ? remote.templates
+      : local.templates?.length
+        ? local.templates
+        : remote.templates || [],
+    templatesUpdatedAt: Math.max(localTplTs, remoteTplTs),
     eventContactLinks: mergeMapByTimestamp(local.eventContactLinks, remote.eventContactLinks),
     learnedAliases: mergeMapByTimestamp(local.learnedAliases, remote.learnedAliases),
     reminderStates: mergeMapByTimestamp(local.reminderStates, remote.reminderStates),
-    sharedPrefs:
-      (remote.sharedPrefs?.updatedAt || 0) > (local.sharedPrefs?.updatedAt || 0)
-        ? remote.sharedPrefs
-        : local.sharedPrefs || remote.sharedPrefs || {}
+    sharedPrefs: useRemotePrefs
+      ? remote.sharedPrefs
+      : local.sharedPrefs || remote.sharedPrefs || {}
   };
 }
