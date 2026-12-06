@@ -51,6 +51,10 @@ import {
 } from './services/googleCalendar.js';
 import { fetchGoogleContacts } from './services/googleContacts.js';
 import {
+  attachAddressAutocomplete,
+  closeAddressAutocomplete
+} from './services/addressSuggest.js';
+import {
   getStorageProvider,
   listStorageProviders,
   mergeSyncedPayloads,
@@ -1973,6 +1977,7 @@ function openModal(html) {
 }
 
 function closeModal() {
+  closeAddressAutocomplete();
   $('#modal-backdrop').classList.add('hidden');
   $('#modal-card').innerHTML = '';
 }
@@ -2411,6 +2416,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
     };
   }
   locInput.oninput = syncLocPresetUi;
+  attachAddressAutocomplete(locInput, { onSelect: syncLocPresetUi });
 
   $$('[data-fill-rdv-addr]').forEach((btn) => {
     btn.onclick = () => {
@@ -3457,6 +3463,19 @@ function bindActiveViewEvents() {
     return Array.from(byId.values());
   };
 
+  // Attach IGN Géoplateforme + Photon address autocomplete to every address tag value field
+  $$('[data-addr-field="value"]').forEach((inp) => {
+    attachAddressAutocomplete(inp, {
+      onSelect: (item) => {
+        const id = inp.dataset.addrId;
+        const labelInp = document.querySelector(`[data-addr-field="label"][data-addr-id="${id}"]`);
+        if (labelInp && (!labelInp.value.trim() || /^Adresse\s+\d+$/i.test(labelInp.value.trim())) && item.city) {
+          labelInp.value = item.city;
+        }
+      }
+    });
+  });
+
   const btnAddAddrTag = $('#btn-add-addr-tag');
   if (btnAddAddrTag) {
     btnAddAddrTag.onclick = async () => {
@@ -3711,6 +3730,7 @@ function bindActiveViewEvents() {
 /* -------------------- Master Render -------------------- */
 
 function renderApp() {
+  closeAddressAutocomplete();
   renderShellChrome();
   const container = $('#view-content');
   if (app.nav === 'relances') container.innerHTML = renderRelancesView();

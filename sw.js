@@ -1,4 +1,4 @@
-const CACHE_NAME = 'babel-echo-v1.1.6';
+const CACHE_NAME = 'babel-echo-v1.1.7';
 const APP_SHELL = [
   './',
   './index.html',
@@ -29,6 +29,7 @@ const APP_SHELL = [
   './src/services/googleDriveSync.js',
   './src/services/oneDriveSync.js',
   './src/services/storageRegistry.js',
+  './src/services/addressSuggest.js',
   './src/i18n/index.js',
   './src/i18n/fr.js',
   './src/i18n/en.js'
