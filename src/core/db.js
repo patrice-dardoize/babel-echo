@@ -72,6 +72,16 @@ export const DEFAULT_TEMPLATES = [
   }
 ];
 
+export const DEFAULT_ADDRESS_TAGS = [
+  {
+    id: 'addr_default',
+    tag: 'adresse',
+    label: 'Adresse principale',
+    value: '',
+    isDefault: true
+  }
+];
+
 export const DEFAULT_SETTINGS = {
   lang: 'auto',
   theme: 'auto',
@@ -85,9 +95,13 @@ export const DEFAULT_SETTINGS = {
   defaultCountryCode: '+33',
   signature: '',
   defaultAddress: '',
+  addressTags: DEFAULT_ADDRESS_TAGS.map((a) => ({ ...a })),
   defaultDurationMin: 60,
   sourcePriority: ['app', 'google', 'phone'],
   googleClientId: APP_CONFIG.googleClientId,
+  oneDriveClientId: '',
+  storageProvider: 'googleDrive', // 'googleDrive' | 'oneDrive' | 'localOnly' (extensible via storageRegistry)
+  autoCloudSave: true,
   driveSyncEnabled: true,
   dedicatedCalendarId: null,
   defaultTargetCalendarId: null,

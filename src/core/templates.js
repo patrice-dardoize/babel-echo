@@ -1,6 +1,6 @@
 import { normalizePhone, normalizeText } from './contacts.js';
 
-export const DYNAMIC_TAGS = [
+export const CORE_DYNAMIC_TAGS = [
   { key: '{{prenom}}', labelFr: 'Prénom', labelEn: 'First name' },
   { key: '{{nom}}', labelFr: 'Nom', labelEn: 'Last name' },
   { key: '{{nom_complet}}', labelFr: 'Nom complet', labelEn: 'Full name' },
@@ -10,10 +10,103 @@ export const DYNAMIC_TAGS = [
   { key: '{{heure}}', labelFr: 'Heure début', labelEn: 'Start time' },
   { key: '{{heure_fin}}', labelFr: 'Heure fin', labelEn: 'End time' },
   { key: '{{duree}}', labelFr: 'Durée', labelEn: 'Duration' },
-  { key: '{{adresse}}', labelFr: 'Adresse / Lieu', labelEn: 'Location' },
   { key: '{{motif}}', labelFr: 'Motif / Titre', labelEn: 'Subject' },
   { key: '{{signature}}', labelFr: 'Signature', labelEn: 'Signature' }
 ];
+
+export const DYNAMIC_TAGS = [
+  ...CORE_DYNAMIC_TAGS,
+  { key: '{{adresse}}', labelFr: 'Adresse / Lieu', labelEn: 'Location', isAddress: true }
+];
+
+const RESERVED_TAG_NAMES = new Set([
+  'prenom',
+  'nom',
+  'nom_complet',
+  'civilite',
+  'jour',
+  'date',
+  'heure',
+  'heure_fin',
+  'duree',
+  'motif',
+  'signature'
+]);
+
+export function sanitizeAddressTagName(raw, fallback = 'adresse') {
+  let clean = String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  if (!clean) clean = fallback;
+  if (RESERVED_TAG_NAMES.has(clean)) clean = `adresse_${clean}`;
+  return clean;
+}
+
+export function getNormalizedAddressTags(settings = {}) {
+  const list = Array.isArray(settings.addressTags) && settings.addressTags.length
+    ? settings.addressTags
+    : [
+        {
+          id: 'addr_default',
+          tag: 'adresse',
+          label: 'Adresse principale',
+          value: settings.defaultAddress || '',
+          isDefault: true
+        }
+      ];
+
+  const normalized = list.map((a, idx) => ({
+    id: a.id || `addr_${idx + 1}`,
+    tag: sanitizeAddressTagName(a.tag, idx === 0 ? 'adresse' : `adresse_${idx + 1}`),
+    label: String(a.label || (idx === 0 ? 'Adresse principale' : `Adresse ${idx + 1}`)).trim(),
+    value: String(a.value || '').trim(),
+    isDefault: Boolean(a.isDefault)
+  }));
+
+  if (!normalized.some((a) => a.isDefault) && normalized.length) {
+    normalized[0].isDefault = true;
+  }
+  return normalized;
+}
+
+export function getDefaultAddressValue(settings = {}) {
+  const tags = getNormalizedAddressTags(settings);
+  const def = tags.find((a) => a.isDefault) || tags[0];
+  return def?.value || settings.defaultAddress || '';
+}
+
+export function getAllDynamicTags(settings = {}, lang = 'fr') {
+  const addrTags = getNormalizedAddressTags(settings);
+  const seen = new Set();
+  const addressChips = [];
+
+  for (const a of addrTags) {
+    const key = `{{${a.tag}}}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    addressChips.push({
+      key,
+      labelFr: a.label || a.tag,
+      labelEn: a.label || a.tag,
+      isAddress: true
+    });
+  }
+
+  // Always ensure {{adresse}} is available as a generic location/default-address tag
+  if (!seen.has('{{adresse}}')) {
+    addressChips.unshift({
+      key: '{{adresse}}',
+      labelFr: lang === 'en' ? 'Event / Default address' : 'Adresse du RDV / Défaut',
+      labelEn: 'Event / Default address',
+      isAddress: true
+    });
+  }
+
+  return [...CORE_DYNAMIC_TAGS, ...addressChips];
+}
 
 function formatWeekday(date, lang = 'fr') {
   return new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'fr-FR', { weekday: 'long' }).format(date);
@@ -62,8 +155,11 @@ export function buildTagValues(event, contact, settings = {}, lang = 'fr') {
   const fullName = contact
     ? `${contact.prenom || ''} ${contact.nom || ''}`.trim() || contact.fullName || ''
     : '';
+  const addrTags = getNormalizedAddressTags(settings);
+  const defaultAddr = getDefaultAddressValue(settings);
+  const placeholderAddr = lang === 'en' ? '[Location]' : '[Adresse]';
 
-  return {
+  const map = {
     '{{prenom}}': contact?.prenom || (lang === 'en' ? '[First name]' : '[Prénom]'),
     '{{nom}}': contact?.nom || (lang === 'en' ? '[Last name]' : '[Nom]'),
     '{{nom_complet}}': fullName || (lang === 'en' ? '[Contact]' : '[Contact]'),
@@ -73,10 +169,21 @@ export function buildTagValues(event, contact, settings = {}, lang = 'fr') {
     '{{heure}}': formatTime(start),
     '{{heure_fin}}': formatTime(end),
     '{{duree}}': formatDuration(start, end),
-    '{{adresse}}': event.location || settings.defaultAddress || (lang === 'en' ? '[Location]' : '[Adresse]'),
+    '{{adresse}}': event.location || defaultAddr || placeholderAddr,
     '{{motif}}': event.motif || cleanMotifFromTitle(event.title, contact),
     '{{signature}}': settings.signature || ''
   };
+
+  for (const a of addrTags) {
+    const key = `{{${a.tag}}}`;
+    if (a.tag === 'adresse') {
+      map[key] = event.location || a.value || defaultAddr || placeholderAddr;
+    } else {
+      map[key] = a.value || `[${a.label || a.tag}]`;
+    }
+  }
+
+  return map;
 }
 
 export function escapeHtml(str) {

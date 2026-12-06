@@ -21,20 +21,22 @@ import {
 } from './core/contacts.js';
 import { matchEventToContact } from './core/matcher.js';
 import {
-  DYNAMIC_TAGS,
   analyzeSmsLength,
   buildSmsUri,
   buildWhatsAppUrl,
   escapeHtml,
+  getAllDynamicTags,
+  getDefaultAddressValue,
+  getNormalizedAddressTags,
   pickAutoTemplate,
-  renderTemplateText
+  renderTemplateText,
+  sanitizeAddressTagName
 } from './core/templates.js';
 import { buildDemoDataset } from './core/demoData.js';
 import {
   connectGoogle,
   disconnectGoogle,
-  getGoogleSession,
-  restoreGoogleSession
+  getGoogleSession
 } from './services/googleAuth.js';
 import {
   createGoogleCalendarEvent,
@@ -45,10 +47,11 @@ import {
 } from './services/googleCalendar.js';
 import { fetchGoogleContacts } from './services/googleContacts.js';
 import {
+  getStorageProvider,
+  listStorageProviders,
   mergeSyncedPayloads,
-  readEchoStateFromDrive,
-  writeEchoStateToDrive
-} from './services/googleDriveSync.js';
+  restoreAllStorageSessions
+} from './services/storageRegistry.js';
 import { getLang, setLang, t } from './i18n/index.js';
 
 const KV_SETTINGS = 'settings';
@@ -97,6 +100,8 @@ const app = {
   activeTemplateId: null,
   syncing: false,
   lastSyncAt: null,
+  cloudSaveState: 'idle', // idle | saving | saved | error
+  lastCloudSaveAt: null,
   deferredInstallPrompt: null,
   pinBuffer: ''
 };
@@ -104,23 +109,44 @@ const app = {
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
-/* -------------------- Persistence & Drive Sync -------------------- */
+/* -------------------- Persistence & Multi-Cloud Auto-Save -------------------- */
 
-async function saveSettings() {
-  await kvSet(KV_SETTINGS, app.settings);
+function getActiveCloudProvider() {
+  return getStorageProvider(app.settings.storageProvider || 'googleDrive');
 }
 
-let driveSaveTimer = null;
+function canAutoCloudSave() {
+  const provider = getActiveCloudProvider();
+  return Boolean(
+    provider &&
+      provider.supportsAutoSave &&
+      app.settings.autoCloudSave !== false &&
+      !app.settings.demoMode &&
+      provider.isConnected()
+  );
+}
+
+let cloudSaveTimer = null;
+function scheduleCloudAutoSave() {
+  if (!canAutoCloudSave()) return;
+  clearTimeout(cloudSaveTimer);
+  app.cloudSaveState = 'saving';
+  cloudSaveTimer = setTimeout(() => {
+    pushStateToCloudSilent();
+  }, 900);
+}
+
+async function saveSettings({ pushCloud = false } = {}) {
+  app.settings.addressTags = getNormalizedAddressTags(app.settings);
+  app.settings.defaultAddress = getDefaultAddressValue(app.settings);
+  await kvSet(KV_SETTINGS, app.settings);
+  if (pushCloud) scheduleCloudAutoSave();
+}
+
 async function saveStore({ pushDrive = true } = {}) {
   app.store.updatedAt = Date.now();
   await kvSet(KV_STORE, app.store);
-
-  if (pushDrive && app.settings.driveSyncEnabled && !app.settings.demoMode && getGoogleSession().connected) {
-    clearTimeout(driveSaveTimer);
-    driveSaveTimer = setTimeout(() => {
-      pushStateToDriveSilent();
-    }, 900);
-  }
+  if (pushDrive) scheduleCloudAutoSave();
 }
 
 function buildDrivePayload() {
@@ -136,7 +162,8 @@ function buildDrivePayload() {
     reminderStates: app.store.reminderStates || {},
     sharedPrefs: {
       signature: app.settings.signature || '',
-      defaultAddress: app.settings.defaultAddress || '',
+      defaultAddress: getDefaultAddressValue(app.settings),
+      addressTags: getNormalizedAddressTags(app.settings),
       defaultCountryCode: app.settings.defaultCountryCode || '+33',
       sourcePriority: app.settings.sourcePriority || ['app', 'google', 'phone'],
       updatedAt: Date.now()
@@ -144,13 +171,64 @@ function buildDrivePayload() {
   };
 }
 
-async function pushStateToDriveSilent() {
-  if (!getGoogleSession().connected || !app.settings.driveSyncEnabled || app.settings.demoMode) return;
-  try {
-    await writeEchoStateToDrive(buildDrivePayload());
-  } catch (err) {
-    console.warn('Drive background sync failed:', err);
+function applyMergedCloudPayload(merged) {
+  app.store.appContacts = merged.appContacts || [];
+  app.store.phoneContacts = merged.phoneContacts || [];
+  if (merged.templates?.length) app.store.templates = merged.templates;
+  app.store.templatesUpdatedAt = merged.templatesUpdatedAt || Date.now();
+  app.store.eventContactLinks = merged.eventContactLinks || {};
+  app.store.learnedAliases = merged.learnedAliases || {};
+  app.store.reminderStates = merged.reminderStates || {};
+  if (merged.sharedPrefs) {
+    if (!app.settings.signature && merged.sharedPrefs.signature) {
+      app.settings.signature = merged.sharedPrefs.signature;
+    }
+    if (Array.isArray(merged.sharedPrefs.addressTags) && merged.sharedPrefs.addressTags.length) {
+      app.settings.addressTags = getNormalizedAddressTags({
+        addressTags: merged.sharedPrefs.addressTags
+      });
+      app.settings.defaultAddress = getDefaultAddressValue(app.settings);
+    } else if (!app.settings.defaultAddress && merged.sharedPrefs.defaultAddress) {
+      app.settings.defaultAddress = merged.sharedPrefs.defaultAddress;
+      app.settings.addressTags = getNormalizedAddressTags(app.settings);
+    }
   }
+}
+
+async function pushStateToCloudSilent() {
+  const provider = getActiveCloudProvider();
+  if (!provider?.supportsAutoSave || !provider.isConnected() || app.settings.demoMode) return;
+  try {
+    app.cloudSaveState = 'saving';
+    await provider.write(buildDrivePayload());
+    app.cloudSaveState = 'saved';
+    app.lastCloudSaveAt = Date.now();
+  } catch (err) {
+    app.cloudSaveState = 'error';
+    console.warn(`${provider.name} background auto-save failed:`, err);
+  }
+}
+
+async function pullAndMergeFromActiveCloud({ interactive = false } = {}) {
+  const provider = getActiveCloudProvider();
+  if (!provider?.supportsAutoSave) {
+    throw new Error('Aucun fournisseur cloud sélectionné');
+  }
+  if (!provider.isConnected()) {
+    if (!interactive) return false;
+    await provider.connect(app.settings);
+  }
+  const remote = await provider.read();
+  if (remote) {
+    const merged = mergeSyncedPayloads(buildDrivePayload(), remote);
+    applyMergedCloudPayload(merged);
+  }
+  await provider.write(buildDrivePayload());
+  app.cloudSaveState = 'saved';
+  app.lastCloudSaveAt = Date.now();
+  await saveSettings();
+  await saveStore({ pushDrive: false });
+  return true;
 }
 
 /* -------------------- Theme, Wallpaper & Bing Daily Image (Babel Flickr port) -------------------- */
@@ -399,30 +477,17 @@ async function syncAllWithGoogle({ interactive = false } = {}) {
       app.store = createEmptyStore();
     }
 
-    // 1. Pull & merge Drive AppData (shared between Windows & Android)
-    if (app.settings.driveSyncEnabled) {
+    // 1. Pull & merge from active cloud provider (Google Drive or OneDrive)
+    const cloudProvider = getActiveCloudProvider();
+    if (cloudProvider?.supportsAutoSave && cloudProvider.isConnected()) {
       try {
-        const remote = await readEchoStateFromDrive();
+        const remote = await cloudProvider.read();
         if (remote) {
           const merged = mergeSyncedPayloads(buildDrivePayload(), remote);
-          app.store.appContacts = merged.appContacts || [];
-          app.store.phoneContacts = merged.phoneContacts || [];
-          if (merged.templates?.length) app.store.templates = merged.templates;
-          app.store.templatesUpdatedAt = merged.templatesUpdatedAt || Date.now();
-          app.store.eventContactLinks = merged.eventContactLinks || {};
-          app.store.learnedAliases = merged.learnedAliases || {};
-          app.store.reminderStates = merged.reminderStates || {};
-          if (merged.sharedPrefs) {
-            if (!app.settings.signature && merged.sharedPrefs.signature) {
-              app.settings.signature = merged.sharedPrefs.signature;
-            }
-            if (!app.settings.defaultAddress && merged.sharedPrefs.defaultAddress) {
-              app.settings.defaultAddress = merged.sharedPrefs.defaultAddress;
-            }
-          }
+          applyMergedCloudPayload(merged);
         }
       } catch (err) {
-        console.warn('Drive read warning:', err);
+        console.warn(`${cloudProvider.name} read warning:`, err);
       }
     }
 
@@ -454,12 +519,15 @@ async function syncAllWithGoogle({ interactive = false } = {}) {
       console.warn('Google Contacts fetch warning:', err);
     }
 
-    // 5. Push merged state back to Drive
-    if (app.settings.driveSyncEnabled) {
+    // 5. Push merged state back to active cloud provider
+    if (cloudProvider?.supportsAutoSave && cloudProvider.isConnected() && app.settings.autoCloudSave !== false) {
       try {
-        await writeEchoStateToDrive(buildDrivePayload());
+        await cloudProvider.write(buildDrivePayload());
+        app.cloudSaveState = 'saved';
+        app.lastCloudSaveAt = Date.now();
       } catch (err) {
-        console.warn('Drive write warning:', err);
+        app.cloudSaveState = 'error';
+        console.warn(`${cloudProvider.name} write warning:`, err);
       }
     }
 
@@ -1129,14 +1197,19 @@ function renderTemplatesView() {
         </div>
 
         <div class="field-col">
-          <span>Cliquer sur un tag dynamique pour l'insérer :</span>
+          <span style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span>Cliquer sur un tag dynamique pour l'insérer :</span>
+            <button type="button" class="glass-btn glass-btn-sm" id="btn-jump-address-tags">📍 Gérer les tags d'adresse</button>
+          </span>
           <div class="tags-bar">
-            ${DYNAMIC_TAGS.map(
-              (tag) => `
-              <button type="button" class="tag-chip mono" data-insert-tag="${tag.key}" title="${getLang() === 'en' ? tag.labelEn : tag.labelFr}">
-                + ${tag.key}
+            ${getAllDynamicTags(app.settings, getLang())
+              .map(
+                (tag) => `
+              <button type="button" class="tag-chip mono ${tag.isAddress ? 'tag-chip-addr' : ''}" data-insert-tag="${escapeHtml(tag.key)}" title="${escapeHtml(getLang() === 'en' ? tag.labelEn : tag.labelFr)}">
+                ${tag.isAddress ? '📍 ' : ''}+ ${escapeHtml(tag.key)}
               </button>`
-            ).join('')}
+              )
+              .join('')}
           </div>
         </div>
 
@@ -1229,9 +1302,12 @@ function renderSettingsView() {
           </div>
 
           <label class="field-row" style="cursor:pointer;padding-top:6px;border-top:1px solid var(--glass-border);">
-            <span>Synchronisation Google Drive (modèles, contacts Babel Echo &amp; statuts SMS Windows ⇄ Android)</span>
-            <input id="chk-drive-sync" type="checkbox" ${app.settings.driveSyncEnabled ? 'checked' : ''} />
+            <span>Enregistrement automatique sur le Drive actif (<strong>${escapeHtml(getActiveCloudProvider().name)}</strong>)</span>
+            <input id="chk-drive-sync" type="checkbox" ${app.settings.autoCloudSave !== false ? 'checked' : ''} />
           </label>
+          <div style="font-size:12px;color:var(--text-dim);">
+            Besoin d'enregistrer vos données sur <strong>OneDrive</strong> (ou un autre Drive) ? Choisissez votre fournisseur dans <em>Paramètres → Stockage &amp; Sauvegarde</em>.
+          </div>
         </div>
 
         <div class="glass-card settings-subcard">
@@ -1343,6 +1419,9 @@ function renderSettingsView() {
       </section>
     `;
   } else if (app.settingsTab === 'matching') {
+    const addrTags = getNormalizedAddressTags(app.settings);
+    const canDeleteAddr = addrTags.length > 1;
+
     body = `
       <section class="settings-screen">
         <div>
@@ -1363,11 +1442,6 @@ function renderSettingsView() {
           </div>
 
           <label class="field-col">
-            <span class="field-label" style="margin:0;">Adresse par défaut des nouveaux RDV ({{adresse}})</span>
-            <input id="inp-set-address" type="text" class="glass-input" value="${escapeHtml(app.settings.defaultAddress || '')}" placeholder="Ex : 14 rue des Lilas, Lyon" />
-          </label>
-
-          <label class="field-col">
             <span class="field-label" style="margin:0;">Priorité des répertoires en cas de doublon</span>
             <select id="sel-source-priority" class="glass-select">
               <option value="app,google,phone" ${(app.settings.sourcePriority || []).join(',') === 'app,google,phone' ? 'selected' : ''}>Babel Echo &gt; Google &gt; Téléphone</option>
@@ -1378,6 +1452,57 @@ function renderSettingsView() {
 
           <div class="btn-row">
             <button id="btn-save-defaults" type="button" class="glass-btn glass-btn-primary">💾 Enregistrer les préférences</button>
+          </div>
+        </div>
+
+        <div class="glass-card settings-subcard">
+          <div class="panel-header" style="align-items:center;">
+            <div>
+              <strong style="font-size:14px;">📍 Tags d'adresse utilisables dans les SMS (${addrTags.length})</strong>
+              <p class="settings-desc" style="margin-top:2px;">
+                Ajoutez autant de tags d'adresse que nécessaire (ex. <code>{{adresse}}</code>, <code>{{adresse_cabinet}}</code>, <code>{{adresse_visio}}</code>). Il doit toujours en rester au moins 1.
+              </p>
+            </div>
+            <button id="btn-add-addr-tag" type="button" class="glass-btn glass-btn-sm glass-btn-primary">+ Ajouter un tag d'adresse</button>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            ${addrTags
+              .map(
+                (a, idx) => `
+              <div class="addr-tag-row" data-addr-id="${escapeHtml(a.id)}">
+                <div class="addr-tag-top">
+                  <span class="tag-chip tag-chip-addr mono" style="cursor:default;">📍 {{${escapeHtml(a.tag)}}}</span>
+                  <div class="btn-row">
+                    <button type="button" class="glass-btn glass-btn-sm ${a.isDefault ? 'glass-btn-active' : ''}" data-addr-default="${escapeHtml(a.id)}">
+                      ${a.isDefault ? '★ Par défaut' : 'Définir par défaut'}
+                    </button>
+                    <button type="button" class="glass-btn glass-btn-sm glass-btn-danger" data-addr-del="${escapeHtml(a.id)}" ${!canDeleteAddr ? 'disabled title="Il doit rester au moins 1 tag d\'adresse"' : 'title="Supprimer ce tag d\'adresse"'}>
+                      🗑 Supprimer
+                    </button>
+                  </div>
+                </div>
+                <div class="addr-tag-grid">
+                  <label class="field-col">
+                    <span style="font-size:11.5px;color:var(--text-dim);">Nom du tag</span>
+                    <input type="text" class="glass-input mono" data-addr-field="tag" data-addr-id="${escapeHtml(a.id)}" value="${escapeHtml(a.tag)}" placeholder="adresse_${idx + 1}" />
+                  </label>
+                  <label class="field-col">
+                    <span style="font-size:11.5px;color:var(--text-dim);">Libellé</span>
+                    <input type="text" class="glass-input" data-addr-field="label" data-addr-id="${escapeHtml(a.id)}" value="${escapeHtml(a.label)}" placeholder="Ex : Cabinet Lyon" />
+                  </label>
+                  <label class="field-col">
+                    <span style="font-size:11.5px;color:var(--text-dim);">Adresse complète</span>
+                    <input type="text" class="glass-input" data-addr-field="value" data-addr-id="${escapeHtml(a.id)}" value="${escapeHtml(a.value)}" placeholder="Ex : 14 rue des Lilas, 69003 Lyon" />
+                  </label>
+                </div>
+              </div>`
+              )
+              .join('')}
+          </div>
+
+          <div class="btn-row">
+            <button id="btn-save-addr-tags" type="button" class="glass-btn glass-btn-primary">💾 Enregistrer les tags d'adresse</button>
           </div>
         </div>
       </section>
@@ -1515,6 +1640,18 @@ function renderSettingsView() {
     const eventsCount = getRawEvents().length;
     const tplCount = (app.store.templates || DEFAULT_TEMPLATES).length;
     const sentCount = Object.values(app.store.reminderStates || {}).filter((s) => s?.status === 'sent').length;
+    const providers = listStorageProviders();
+    const activeProv = getActiveCloudProvider();
+    const activeConnected = activeProv.isConnected();
+    const activeEmail = activeProv.getEmail();
+    const autoSaveStatus =
+      app.cloudSaveState === 'saving'
+        ? 'Enregistrement en cours…'
+        : app.lastCloudSaveAt
+          ? `Dernier enregistrement : ${new Date(app.lastCloudSaveAt).toLocaleTimeString('fr-FR')}`
+          : app.cloudSaveState === 'error'
+            ? 'Erreur lors du dernier enregistrement'
+            : 'Prêt pour enregistrement automatique';
 
     body = `
       <section class="settings-screen">
@@ -1528,6 +1665,74 @@ function renderSettingsView() {
           <div class="glass-card kpi-card"><span class="kpi-label">Contacts</span><span class="kpi-val mono">${contactsCount}</span></div>
           <div class="glass-card kpi-card"><span class="kpi-label">Modèles SMS</span><span class="kpi-val mono">${tplCount}</span></div>
           <div class="glass-card kpi-card"><span class="kpi-label">Relances envoyées</span><span class="kpi-val emerald mono">${sentCount}</span></div>
+        </div>
+
+        <!-- Extensible Cloud Storage Providers (Google Drive, OneDrive, extensible) -->
+        <div class="glass-card settings-subcard">
+          <div class="panel-header" style="align-items:center;">
+            <div>
+              <strong style="font-size:14px;">☁️ Emplacement d'enregistrement cloud (multi-Drives)</strong>
+              <p class="settings-desc" style="margin-top:2px;">
+                Enregistrez automatiquement toutes vos données (contacts Babel Echo, modèles, tags d'adresse, statuts SMS) sur Google Drive ou Microsoft OneDrive. Architecture modulaire prête pour d'autres Drives ultérieurement.
+              </p>
+            </div>
+            <span class="state-badge ${activeProv.supportsAutoSave ? (activeConnected ? 'sent' : 'warn') : 'to_prepare'}">
+              ${activeProv.supportsAutoSave ? (activeConnected ? `● ${escapeHtml(activeProv.name)}` : `${escapeHtml(activeProv.name)} non connecté`) : 'Local uniquement'}
+            </span>
+          </div>
+
+          <div class="provider-grid">
+            ${providers
+              .map((p) => {
+                const isSelected = (app.settings.storageProvider || 'googleDrive') === p.id;
+                const conn = p.supportsAutoSave && p.isConnected();
+                return `
+                <button type="button" class="provider-card ${isSelected ? 'active' : ''}" data-pick-provider="${escapeHtml(p.id)}">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                    <strong style="font-size:13.5px;">${p.icon} ${escapeHtml(p.name)}</strong>
+                    <span style="font-size:11px;opacity:0.85;">${conn ? '● Connecté' : escapeHtml(p.badge || '')}</span>
+                  </div>
+                  <span style="font-size:12px;color:var(--text-muted);line-height:1.4;">${escapeHtml(p.description)}</span>
+                </button>`;
+              })
+              .join('')}
+          </div>
+
+          ${
+            activeProv.id === 'oneDrive'
+              ? `
+              <label class="field-col" style="padding-top:4px;">
+                <span class="field-label" style="margin:0;">Client ID Application Microsoft (Azure / Entra ID) pour OneDrive</span>
+                <input id="inp-onedrive-client-id" type="text" class="glass-input mono" style="font-size:12px;" value="${escapeHtml(app.settings.oneDriveClientId || '')}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
+              </label>`
+              : ''
+          }
+
+          ${
+            activeProv.supportsAutoSave
+              ? `
+              <label class="field-row" style="cursor:pointer;padding-top:8px;border-top:1px solid var(--glass-border);">
+                <span>
+                  <strong>Enregistrement automatique sur ${escapeHtml(activeProv.name)}</strong><br>
+                  <small style="color:var(--text-dim);">${escapeHtml(autoSaveStatus)}${activeEmail ? ` · ${escapeHtml(activeEmail)}` : ''}</small>
+                </span>
+                <input id="chk-auto-cloud-save" type="checkbox" ${app.settings.autoCloudSave !== false ? 'checked' : ''} />
+              </label>
+
+              <div class="btn-row">
+                <button id="btn-cloud-connect" type="button" class="glass-btn glass-btn-primary">
+                  ${activeConnected ? `↻ Synchroniser ${escapeHtml(activeProv.name)}` : `Connecter ${escapeHtml(activeProv.name)}`}
+                </button>
+                <button id="btn-cloud-save-now" type="button" class="glass-btn" ${!activeConnected ? 'disabled' : ''}>☁️ Sauvegarder maintenant</button>
+                <button id="btn-cloud-restore-now" type="button" class="glass-btn" ${!activeConnected ? 'disabled' : ''}>⬇ Restaurer depuis le Drive</button>
+                ${
+                  activeConnected
+                    ? `<button id="btn-cloud-disconnect" type="button" class="glass-btn glass-btn-danger">Déconnecter</button>`
+                    : ''
+                }
+              </div>`
+              : ''
+          }
         </div>
 
         <div class="glass-card settings-subcard">
@@ -1866,6 +2071,12 @@ function openLinkContactModal(eventKey) {
   };
   $('#btn-modal-close').onclick = closeModal;
   $('#btn-modal-cancel').onclick = closeModal;
+
+  $$('[data-fill-rdv-addr]').forEach((btn) => {
+    btn.onclick = () => {
+      $('#rdv-location').value = btn.dataset.fillRdvAddr;
+    };
+  });
 }
 
 /**
@@ -1969,7 +2180,17 @@ function openNewAppointmentModal(preselectedContactId = '') {
 
       <label class="field-col">
         <span>Adresse / Lieu</span>
-        <input id="rdv-location" type="text" class="glass-input" value="${escapeHtml(app.settings.defaultAddress || '')}" placeholder="Adresse du rendez-vous" />
+        <input id="rdv-location" type="text" class="glass-input" value="${escapeHtml(getDefaultAddressValue(app.settings))}" placeholder="Adresse du rendez-vous" />
+        ${(() => {
+          const filledAddrs = getNormalizedAddressTags(app.settings).filter((a) => a.value);
+          if (filledAddrs.length < 2) return '';
+          return `<div class="tags-bar" style="margin-top:4px;">${filledAddrs
+            .map(
+              (a) =>
+                `<button type="button" class="tag-chip tag-chip-addr" data-fill-rdv-addr="${escapeHtml(a.value)}">📍 ${escapeHtml(a.label || a.tag)}</button>`
+            )
+            .join('')}</div>`;
+        })()}
       </label>
 
       <label class="field-col">
@@ -2009,6 +2230,12 @@ function openNewAppointmentModal(preselectedContactId = '') {
 
   $('#btn-modal-close').onclick = closeModal;
   $('#btn-modal-cancel').onclick = closeModal;
+
+  $$('[data-fill-rdv-addr]').forEach((btn) => {
+    btn.onclick = () => {
+      $('#rdv-location').value = btn.dataset.fillRdvAddr;
+    };
+  });
 
   $('#frm-new-rdv').onsubmit = async (e) => {
     e.preventDefault();
@@ -2172,6 +2399,12 @@ function openContactEditorModal(contactId = null, { linkToEventKey = null } = {}
 
   $('#btn-modal-close').onclick = closeModal;
   $('#btn-modal-cancel').onclick = closeModal;
+
+  $$('[data-fill-rdv-addr]').forEach((btn) => {
+    btn.onclick = () => {
+      $('#rdv-location').value = btn.dataset.fillRdvAddr;
+    };
+  });
 
   const delBtn = $('#btn-delete-contact');
   if (delBtn && existing) {
@@ -2505,6 +2738,15 @@ function bindActiveViewEvents() {
     };
   });
 
+  const jumpAddrBtn = $('#btn-jump-address-tags');
+  if (jumpAddrBtn) {
+    jumpAddrBtn.onclick = () => {
+      app.nav = 'settings';
+      app.settingsTab = 'matching';
+      renderApp();
+    };
+  }
+
   const addTplBtn = $('#btn-add-template');
   if (addTplBtn) {
     addTplBtn.onclick = async () => {
@@ -2739,8 +2981,193 @@ function bindActiveViewEvents() {
   const chkDrive = $('#chk-drive-sync');
   if (chkDrive) {
     chkDrive.onchange = async () => {
+      app.settings.autoCloudSave = chkDrive.checked;
       app.settings.driveSyncEnabled = chkDrive.checked;
       await saveSettings();
+      showToast(chkDrive.checked ? 'Enregistrement automatique activé ✓' : 'Enregistrement automatique désactivé');
+    };
+  }
+
+  // Cloud Storage Providers (Google Drive / OneDrive / Local — extensible)
+  $$('[data-pick-provider]').forEach((btn) => {
+    btn.onclick = async () => {
+      app.settings.storageProvider = btn.dataset.pickProvider;
+      await saveSettings();
+      showToast(`Fournisseur sélectionné : ${getActiveCloudProvider().name}`);
+      renderApp();
+    };
+  });
+
+  const chkAutoCloud = $('#chk-auto-cloud-save');
+  if (chkAutoCloud) {
+    chkAutoCloud.onchange = async () => {
+      app.settings.autoCloudSave = chkAutoCloud.checked;
+      app.settings.driveSyncEnabled = chkAutoCloud.checked;
+      await saveSettings();
+      showToast(chkAutoCloud.checked ? 'Enregistrement automatique activé ✓' : 'Enregistrement automatique mis en pause');
+      renderApp();
+    };
+  }
+
+  const btnCloudConnect = $('#btn-cloud-connect');
+  if (btnCloudConnect) {
+    btnCloudConnect.onclick = async () => {
+      const odInp = $('#inp-onedrive-client-id');
+      if (odInp) {
+        app.settings.oneDriveClientId = odInp.value.trim();
+        await saveSettings();
+      }
+      const prov = getActiveCloudProvider();
+      try {
+        await prov.connect(app.settings);
+        if (app.settings.demoMode) {
+          app.settings.demoMode = false;
+          app.store = createEmptyStore();
+        }
+        await pullAndMergeFromActiveCloud({ interactive: true });
+        showToast(`${prov.name} connecté et synchronisé ✓`);
+        renderApp();
+      } catch (err) {
+        showToast(`Erreur ${prov.name} : ${err.message}`);
+      }
+    };
+  }
+
+  const btnCloudSaveNow = $('#btn-cloud-save-now');
+  if (btnCloudSaveNow) {
+    btnCloudSaveNow.onclick = async () => {
+      const prov = getActiveCloudProvider();
+      try {
+        app.cloudSaveState = 'saving';
+        await prov.write(buildDrivePayload());
+        app.cloudSaveState = 'saved';
+        app.lastCloudSaveAt = Date.now();
+        showToast(`Données enregistrées sur ${prov.name} ✓`);
+        renderApp();
+      } catch (err) {
+        app.cloudSaveState = 'error';
+        showToast(`Échec sauvegarde ${prov.name} : ${err.message}`);
+      }
+    };
+  }
+
+  const btnCloudRestoreNow = $('#btn-cloud-restore-now');
+  if (btnCloudRestoreNow) {
+    btnCloudRestoreNow.onclick = async () => {
+      const prov = getActiveCloudProvider();
+      try {
+        const remote = await prov.read();
+        if (!remote) {
+          showToast(`Aucune sauvegarde trouvée sur ${prov.name}`);
+          return;
+        }
+        const merged = mergeSyncedPayloads(buildDrivePayload(), remote);
+        applyMergedCloudPayload(merged);
+        await saveSettings();
+        await saveStore({ pushDrive: false });
+        showToast(`Données restaurées et fusionnées depuis ${prov.name} ✓`);
+        renderApp();
+      } catch (err) {
+        showToast(`Échec restauration ${prov.name} : ${err.message}`);
+      }
+    };
+  }
+
+  const btnCloudDisconnect = $('#btn-cloud-disconnect');
+  if (btnCloudDisconnect) {
+    btnCloudDisconnect.onclick = async () => {
+      const prov = getActiveCloudProvider();
+      await prov.disconnect();
+      showToast(`${prov.name} déconnecté`);
+      renderApp();
+    };
+  }
+
+  // Multiple Address Tags Manager (minimum 1 enforced)
+  const readAddrRowsFromDom = () => {
+    const current = getNormalizedAddressTags(app.settings);
+    const byId = new Map(current.map((a) => [a.id, { ...a }]));
+    $$('[data-addr-field]').forEach((inp) => {
+      const item = byId.get(inp.dataset.addrId);
+      if (!item) return;
+      const f = inp.dataset.addrField;
+      item[f] = f === 'tag' ? sanitizeAddressTagName(inp.value, item.tag) : inp.value.trim();
+    });
+    return Array.from(byId.values());
+  };
+
+  const btnAddAddrTag = $('#btn-add-addr-tag');
+  if (btnAddAddrTag) {
+    btnAddAddrTag.onclick = async () => {
+      const list = readAddrRowsFromDom();
+      const used = new Set(list.map((a) => a.tag));
+      let idx = list.length + 1;
+      let tagName = `adresse_${idx}`;
+      while (used.has(tagName)) {
+        idx++;
+        tagName = `adresse_${idx}`;
+      }
+      list.push({
+        id: 'addr_' + Date.now(),
+        tag: tagName,
+        label: `Adresse ${idx}`,
+        value: '',
+        isDefault: false
+      });
+      app.settings.addressTags = list;
+      await saveSettings({ pushCloud: true });
+      showToast(`Tag {{${tagName}}} ajouté ✓`);
+      renderApp();
+    };
+  }
+
+  $$('[data-addr-default]').forEach((btn) => {
+    btn.onclick = async () => {
+      const targetId = btn.dataset.addrDefault;
+      const list = readAddrRowsFromDom().map((a) => ({ ...a, isDefault: a.id === targetId }));
+      app.settings.addressTags = list;
+      await saveSettings({ pushCloud: true });
+      showToast('Adresse par défaut mise à jour ✓');
+      renderApp();
+    };
+  });
+
+  $$('[data-addr-del]').forEach((btn) => {
+    btn.onclick = async () => {
+      const list = readAddrRowsFromDom();
+      if (list.length <= 1) {
+        showToast("Impossible : il doit rester au moins 1 tag d'adresse.");
+        return;
+      }
+      const remaining = list.filter((a) => a.id !== btn.dataset.addrDel);
+      if (!remaining.some((a) => a.isDefault)) remaining[0].isDefault = true;
+      app.settings.addressTags = remaining;
+      await saveSettings({ pushCloud: true });
+      showToast("Tag d'adresse supprimé ✓");
+      renderApp();
+    };
+  });
+
+  const btnSaveAddrTags = $('#btn-save-addr-tags');
+  if (btnSaveAddrTags) {
+    btnSaveAddrTags.onclick = async () => {
+      const list = readAddrRowsFromDom();
+      // Deduplicate any accidentally identical tag names
+      const seen = new Set();
+      for (let i = 0; i < list.length; i++) {
+        let base = sanitizeAddressTagName(list[i].tag, i === 0 ? 'adresse' : `adresse_${i + 1}`);
+        let candidate = base;
+        let suffix = 2;
+        while (seen.has(candidate)) {
+          candidate = `${base}_${suffix++}`;
+        }
+        seen.add(candidate);
+        list[i].tag = candidate;
+      }
+      app.settings.addressTags = list;
+      await saveSettings({ pushCloud: true });
+      showToast("Tags d'adresse enregistrés ✓");
+      renderApp();
     };
   }
 
@@ -2829,9 +3256,8 @@ function bindActiveViewEvents() {
     btnSaveDefaults.onclick = async () => {
       app.settings.signature = $('#inp-set-signature').value.trim();
       app.settings.defaultCountryCode = $('#inp-set-cc').value.trim() || '+33';
-      app.settings.defaultAddress = $('#inp-set-address').value.trim();
       app.settings.sourcePriority = $('#sel-source-priority').value.split(',');
-      await saveSettings();
+      await saveSettings({ pushCloud: true });
       await saveStore();
       showToast('Préférences enregistrées ✓');
       renderApp();
@@ -3093,6 +3519,14 @@ function bindGlobalEvents() {
 async function init() {
   const savedSettings = await kvGet(KV_SETTINGS, null);
   app.settings = { ...DEFAULT_SETTINGS, ...(savedSettings || {}) };
+  app.settings.addressTags = getNormalizedAddressTags(app.settings);
+  if (app.settings.demoMode && app.settings.addressTags.length === 1 && !app.settings.addressTags[0].value) {
+    app.settings.addressTags = [
+      { id: 'addr_default', tag: 'adresse', label: 'Cabinet Principal', value: '14 rue des Lilas, Lyon', isDefault: true },
+      { id: 'addr_bellecour', tag: 'adresse_bellecour', label: 'Cabinet Bellecour', value: '8 place Bellecour, Lyon (Interphone B12)', isDefault: false }
+    ];
+    app.settings.defaultAddress = app.settings.addressTags[0].value;
+  }
 
   let savedStore = await kvGet(KV_STORE, null);
   if (!savedStore) {
@@ -3118,8 +3552,16 @@ async function init() {
     }
   });
 
-  await restoreGoogleSession(app.settings.googleClientId);
+  await restoreAllStorageSessions(app.settings);
   renderApp();
+
+  // Flush pending auto cloud save if user backgrounds the tab
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && canAutoCloudSave() && app.cloudSaveState === 'saving') {
+      clearTimeout(cloudSaveTimer);
+      pushStateToCloudSilent();
+    }
+  });
 
   // Register Service Worker for offline PWA
   if ('serviceWorker' in navigator) {
