@@ -2098,12 +2098,6 @@ function openLinkContactModal(eventKey) {
   };
   $('#btn-modal-close').onclick = closeModal;
   $('#btn-modal-cancel').onclick = closeModal;
-
-  $$('[data-fill-rdv-addr]').forEach((btn) => {
-    btn.onclick = () => {
-      $('#rdv-location').value = btn.dataset.fillRdvAddr;
-    };
-  });
 }
 
 /**
@@ -2247,17 +2241,30 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
 
       <label class="field-col">
         <span>Adresse / Lieu</span>
-        <input id="rdv-location" type="text" class="glass-input" value="${escapeHtml(initialLocation)}" placeholder="Adresse du rendez-vous" />
         ${(() => {
           const filledAddrs = getNormalizedAddressTags(app.settings).filter((a) => a.value);
-          if (filledAddrs.length < 2) return '';
-          return `<div class="tags-bar" style="margin-top:4px;">${filledAddrs
-            .map(
-              (a) =>
-                `<button type="button" class="tag-chip tag-chip-addr" data-fill-rdv-addr="${escapeHtml(a.value)}">📍 ${escapeHtml(a.label || a.tag)}</button>`
-            )
-            .join('')}</div>`;
+          if (!filledAddrs.length) return '';
+          const matchedPreset = filledAddrs.find((a) => a.value === initialLocation);
+          return `
+            <select id="rdv-location-preset" class="glass-select" style="margin-bottom:4px;">
+              <option value="" ${!matchedPreset ? 'selected' : ''}>— Choisir un lieu prédéfini (tags d'adresse) ou saisir ci-dessous —</option>
+              ${filledAddrs
+                .map(
+                  (a) =>
+                    `<option value="${escapeHtml(a.value)}" ${matchedPreset?.id === a.id ? 'selected' : ''}>📍 ${escapeHtml(a.label || a.tag)} — ${escapeHtml(a.value)}</option>`
+                )
+                .join('')}
+            </select>
+            <div class="tags-bar" style="margin-bottom:4px;">
+              ${filledAddrs
+                .map(
+                  (a) =>
+                    `<button type="button" class="tag-chip tag-chip-addr ${a.value === initialLocation ? 'glass-btn-active' : ''}" data-fill-rdv-addr="${escapeHtml(a.value)}" title="${escapeHtml(a.value)}">📍 ${escapeHtml(a.label || a.tag)}</button>`
+                )
+                .join('')}
+            </div>`;
         })()}
+        <input id="rdv-location" type="text" class="glass-input" value="${escapeHtml(initialLocation)}" placeholder="Adresse du rendez-vous (ou choisissez ci-dessus)" />
       </label>
 
       <label class="field-col">
@@ -2317,9 +2324,32 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
   $('#btn-modal-close').onclick = closeModal;
   $('#btn-modal-cancel').onclick = closeModal;
 
+  const locInput = $('#rdv-location');
+  const locPreset = $('#rdv-location-preset');
+  const syncLocPresetUi = () => {
+    const curVal = locInput.value.trim();
+    if (locPreset) {
+      const matchOpt = Array.from(locPreset.options).find((o) => o.value && o.value === curVal);
+      locPreset.value = matchOpt ? matchOpt.value : '';
+    }
+    $$('[data-fill-rdv-addr]').forEach((b) => {
+      b.classList.toggle('glass-btn-active', b.dataset.fillRdvAddr === curVal);
+    });
+  };
+  if (locPreset) {
+    locPreset.onchange = () => {
+      if (locPreset.value) {
+        locInput.value = locPreset.value;
+        syncLocPresetUi();
+      }
+    };
+  }
+  locInput.oninput = syncLocPresetUi;
+
   $$('[data-fill-rdv-addr]').forEach((btn) => {
     btn.onclick = () => {
-      $('#rdv-location').value = btn.dataset.fillRdvAddr;
+      locInput.value = btn.dataset.fillRdvAddr;
+      syncLocPresetUi();
     };
   });
 
@@ -2600,12 +2630,6 @@ function openContactEditorModal(contactId = null, { linkToEventKey = null } = {}
 
   $('#btn-modal-close').onclick = closeModal;
   $('#btn-modal-cancel').onclick = closeModal;
-
-  $$('[data-fill-rdv-addr]').forEach((btn) => {
-    btn.onclick = () => {
-      $('#rdv-location').value = btn.dataset.fillRdvAddr;
-    };
-  });
 
   const delBtn = $('#btn-delete-contact');
   if (delBtn && existing) {
