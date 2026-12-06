@@ -24,6 +24,7 @@ import {
   analyzeSmsLength,
   buildSmsUri,
   buildWhatsAppUrl,
+  cleanMotifFromTitle,
   escapeHtml,
   getAllDynamicTags,
   getDefaultAddressValue,
@@ -41,9 +42,11 @@ import {
 import {
   createGoogleCalendarEvent,
   createNamedGoogleCalendar,
+  deleteGoogleCalendarEvent,
   ensureDedicatedCalendar,
   fetchUpcomingGoogleEvents,
-  listGoogleCalendars
+  listGoogleCalendars,
+  updateGoogleCalendarEvent
 } from './services/googleCalendar.js';
 import { fetchGoogleContacts } from './services/googleContacts.js';
 import {
@@ -823,10 +826,11 @@ function renderRelancesView() {
                         ${badgeHtml}
                       </div>
                       <div class="rdv-actions-group">
+                        <button type="button" class="glass-btn glass-btn-sm" data-edit-event="${escapeHtml(event.key)}" title="Modifier / Supprimer le rendez-vous">📅</button>
                         ${
                           contact
                             ? `
-                              <button type="button" class="glass-btn glass-btn-sm" data-open-sms-modal="${escapeHtml(event.key)}">✏️</button>
+                              <button type="button" class="glass-btn glass-btn-sm" data-open-sms-modal="${escapeHtml(event.key)}" title="Personnaliser le SMS">✏️</button>
                               <button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-quick-sms="${escapeHtml(event.key)}">📱 SMS</button>
                               <button type="button" class="glass-btn glass-btn-sm glass-btn-whatsapp" data-quick-wa="${escapeHtml(event.key)}">💬 WA</button>
                             `
@@ -851,7 +855,10 @@ function renderRelancesView() {
                         <h3 class="rdv-title">${escapeHtml(event.title)}</h3>
                         ${event.location ? `<div class="rdv-location">📍 ${escapeHtml(event.location)}</div>` : ''}
                       </div>
-                      ${badgeHtml}
+                      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                        ${badgeHtml}
+                        <button type="button" class="glass-btn glass-btn-sm" data-edit-event="${escapeHtml(event.key)}" title="Modifier ou supprimer le rendez-vous" style="padding:4px 8px;">✏️</button>
+                      </div>
                     </div>
 
                     <!-- Contact Strip -->
@@ -1029,6 +1036,7 @@ function renderAgendaView() {
                               ? `${renderSourcePill(contact.source)} <span style="font-size:12.5px;">${escapeHtml(getContactDisplayName(contact))}</span>`
                               : `<button type="button" class="glass-btn glass-btn-sm" data-link-event="${escapeHtml(event.key)}">⚠ ${t('btnLinkContact')}</button>`
                           }
+                          <button type="button" class="glass-btn glass-btn-sm" data-edit-event="${escapeHtml(event.key)}" title="Modifier ou supprimer ce rendez-vous">✏️ Modifier</button>
                           ${
                             contact
                               ? `<button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-open-sms-modal="${escapeHtml(event.key)}">💬 ${status === 'sent' ? 'Relancé ✓' : 'SMS'}</button>`
@@ -2099,32 +2107,73 @@ function openLinkContactModal(eventKey) {
 }
 
 /**
- * Create a new appointment — works both standalone AND pre-filled directly from a Contact Card!
+ * Create or Edit an appointment — supports creating standalone, creating directly
+ * from a Contact Card, or editing/deleting an existing Google/local appointment.
  */
 function openNewAppointmentModal(preselectedContactId = '') {
+  return openAppointmentModal({ preselectedContactId });
+}
+
+function openAppointmentModal({ preselectedContactId = '', editEventKey = null } = {}) {
   const contacts = getMergedContacts();
   const calendars = getAllCalendars().filter((c) => c.writable !== false);
-  const dedicatedCal =
-    calendars.find((c) => c.id === app.settings.defaultTargetCalendarId) ||
-    calendars.find((c) => c.isDedicated) ||
-    calendars[0];
+  const existingItem = editEventKey
+    ? getEnrichedEvents({ respectHorizon: false }).find((x) => x.event.key === editEventKey)
+    : null;
+  const existingEv = existingItem?.event || null;
+  const isEdit = Boolean(existingEv);
 
-  const preContact = preselectedContactId ? contacts.find((c) => c.id === preselectedContactId) : null;
-  const tomorrow = new Date(Date.now() + 86400000);
-  const yyyy = tomorrow.getFullYear();
-  const mm = String(tomorrow.getMonth() + 1).padStart(2, '0');
-  const dd = String(tomorrow.getDate()).padStart(2, '0');
+  const selectedContactId = isEdit
+    ? existingItem.contact?.id || existingEv.babelContactId || ''
+    : preselectedContactId;
+  const preContact = selectedContactId ? contacts.find((c) => c.id === selectedContactId) : null;
+
+  const targetCal = isEdit
+    ? calendars.find((c) => c.id === existingEv.calendarId) || calendars[0]
+    : calendars.find((c) => c.id === app.settings.defaultTargetCalendarId) ||
+      calendars.find((c) => c.isDedicated) ||
+      calendars[0];
+
+  const startRef = isEdit ? new Date(existingEv.start) : new Date(Date.now() + 86400000);
+  const yyyy = startRef.getFullYear();
+  const mm = String(startRef.getMonth() + 1).padStart(2, '0');
+  const dd = String(startRef.getDate()).padStart(2, '0');
   const defaultDate = `${yyyy}-${mm}-${dd}`;
+  const defaultTime = isEdit
+    ? `${String(startRef.getHours()).padStart(2, '0')}:${String(startRef.getMinutes()).padStart(2, '0')}`
+    : '10:00';
+
+  let defaultDuration = 60;
+  if (isEdit && existingEv.end) {
+    defaultDuration = Math.max(15, Math.round((new Date(existingEv.end) - startRef) / 60000));
+  }
+  const stdDurations = [30, 45, 60, 90, 120];
+  const durationOpts = stdDurations.includes(defaultDuration)
+    ? stdDurations
+    : [...stdDurations, defaultDuration].sort((a, b) => a - b);
+
+  const initialMotif = isEdit
+    ? existingEv.babelMotif || existingEv.motif || cleanMotifFromTitle(existingEv.title, preContact)
+    : 'Rendez-vous';
+  const initialTitle = isEdit
+    ? existingEv.title
+    : preContact
+      ? `Rendez-vous — ${`${preContact.prenom} ${preContact.nom}`.trim()}`
+      : '';
+  const initialLocation = isEdit ? existingEv.location || '' : getDefaultAddressValue(app.settings);
+  const initialDesc = isEdit ? existingEv.description || '' : '';
 
   openModal(`
     <div class="modal-header">
       <div>
-        <h3 class="modal-title">Nouveau rendez-vous</h3>
+        <h3 class="modal-title">${isEdit ? 'Modifier le rendez-vous' : 'Nouveau rendez-vous'}</h3>
         <p class="modal-sub">
           ${
-            preContact
-              ? `Pré-rempli pour <strong>${escapeHtml(getContactDisplayName(preContact))}</strong> (${escapeHtml(preContact.phoneDisplay)})`
-              : 'Créé dans l\'agenda choisi et immédiatement visible dans Google Calendar.'
+            isEdit
+              ? `Modifiez la date, l'horaire, la personne ou le lieu (${escapeHtml(existingEv.calendarName || 'Agenda')}).`
+              : preContact
+                ? `Pré-rempli pour <strong>${escapeHtml(getContactDisplayName(preContact))}</strong> (${escapeHtml(preContact.phoneDisplay)})`
+                : "Créé dans l'agenda choisi et immédiatement visible dans Google Calendar."
           }
         </p>
       </div>
@@ -2135,11 +2184,11 @@ function openNewAppointmentModal(preselectedContactId = '') {
       <label class="field-col">
         <span>Personne / Contact associé</span>
         <select id="rdv-contact" class="glass-select">
-          <option value="">— Aucun contact pré-sélectionné —</option>
+          <option value="">— Aucun contact sélectionné —</option>
           ${contacts
             .map(
               (c) =>
-                `<option value="${escapeHtml(c.id)}" ${c.id === preselectedContactId ? 'selected' : ''}>${escapeHtml(getContactDisplayName(c))} (${escapeHtml(c.phoneDisplay)})</option>`
+                `<option value="${escapeHtml(c.id)}" ${c.id === selectedContactId ? 'selected' : ''}>${escapeHtml(getContactDisplayName(c))} (${escapeHtml(c.phoneDisplay)})</option>`
             )
             .join('')}
         </select>
@@ -2148,7 +2197,7 @@ function openNewAppointmentModal(preselectedContactId = '') {
       <div class="form-grid-2">
         <label class="field-col">
           <span>Motif du rendez-vous</span>
-          <input id="rdv-motif" type="text" class="glass-input" value="Rendez-vous" placeholder="ex : Bilan, 1er RDV, Suivi" />
+          <input id="rdv-motif" type="text" class="glass-input" value="${escapeHtml(initialMotif)}" placeholder="ex : Bilan, 1er RDV, Suivi" />
         </label>
         <label class="field-col">
           <span>Agenda de destination</span>
@@ -2158,7 +2207,7 @@ function openNewAppointmentModal(preselectedContactId = '') {
                 ? calendars
                     .map(
                       (cal) =>
-                        `<option value="${escapeHtml(cal.id)}" ${dedicatedCal && cal.id === dedicatedCal.id ? 'selected' : ''}>${escapeHtml(cal.summary)}${cal.isDedicated ? ' (dédié)' : ''}</option>`
+                        `<option value="${escapeHtml(cal.id)}" ${targetCal && cal.id === targetCal.id ? 'selected' : ''}>${escapeHtml(cal.summary)}${cal.isDedicated ? ' (dédié)' : ''}</option>`
                     )
                     .join('')
                 : `<option value="local-babel-echo">Babel Echo (local)</option>`
@@ -2169,9 +2218,7 @@ function openNewAppointmentModal(preselectedContactId = '') {
 
       <label class="field-col">
         <span>Titre dans l'agenda (inclut le nom du contact pour le lien)</span>
-        <input id="rdv-title" type="text" class="glass-input" required value="${
-          preContact ? `Rendez-vous — ${escapeHtml(`${preContact.prenom} ${preContact.nom}`.trim())}` : ''
-        }" placeholder="ex : Bilan — Sophie Laurent" />
+        <input id="rdv-title" type="text" class="glass-input" required value="${escapeHtml(initialTitle)}" placeholder="ex : Bilan — Sophie Laurent" />
       </label>
 
       <div class="form-grid-2">
@@ -2182,16 +2229,17 @@ function openNewAppointmentModal(preselectedContactId = '') {
         <div class="form-grid-2">
           <label class="field-col">
             <span>Heure</span>
-            <input id="rdv-time" type="time" class="glass-input" required value="10:00" />
+            <input id="rdv-time" type="time" class="glass-input" required value="${defaultTime}" />
           </label>
           <label class="field-col">
             <span>Durée</span>
             <select id="rdv-duration" class="glass-select">
-              <option value="30">30 min</option>
-              <option value="45">45 min</option>
-              <option value="60" selected>1h</option>
-              <option value="90">1h30</option>
-              <option value="120">2h</option>
+              ${durationOpts
+                .map((m) => {
+                  const lbl = m < 60 ? `${m} min` : m % 60 === 0 ? `${m / 60}h` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`;
+                  return `<option value="${m}" ${m === defaultDuration ? 'selected' : ''}>${lbl}</option>`;
+                })
+                .join('')}
             </select>
           </label>
         </div>
@@ -2199,7 +2247,7 @@ function openNewAppointmentModal(preselectedContactId = '') {
 
       <label class="field-col">
         <span>Adresse / Lieu</span>
-        <input id="rdv-location" type="text" class="glass-input" value="${escapeHtml(getDefaultAddressValue(app.settings))}" placeholder="Adresse du rendez-vous" />
+        <input id="rdv-location" type="text" class="glass-input" value="${escapeHtml(initialLocation)}" placeholder="Adresse du rendez-vous" />
         ${(() => {
           const filledAddrs = getNormalizedAddressTags(app.settings).filter((a) => a.value);
           if (filledAddrs.length < 2) return '';
@@ -2214,12 +2262,19 @@ function openNewAppointmentModal(preselectedContactId = '') {
 
       <label class="field-col">
         <span>Notes / Description (optionnel)</span>
-        <textarea id="rdv-desc" rows="2" class="glass-input" placeholder="Code d'accès, précisions…"></textarea>
+        <textarea id="rdv-desc" rows="2" class="glass-input" placeholder="Code d'accès, précisions…">${escapeHtml(initialDesc)}</textarea>
       </label>
 
-      <div class="modal-footer">
-        <button type="button" class="glass-btn" id="btn-modal-cancel">${t('cancel')}</button>
-        <button type="submit" class="glass-btn glass-btn-primary">📅 Créer le rendez-vous</button>
+      <div class="modal-footer" style="${isEdit ? 'justify-content:space-between;' : ''}">
+        ${
+          isEdit
+            ? `<button type="button" class="glass-btn glass-btn-danger" id="btn-delete-rdv">🗑 Supprimer</button>`
+            : ''
+        }
+        <div class="rdv-actions-group">
+          <button type="button" class="glass-btn" id="btn-modal-cancel">${t('cancel')}</button>
+          <button type="submit" class="glass-btn glass-btn-primary">${isEdit ? '💾 Enregistrer' : '📅 Créer le rendez-vous'}</button>
+        </div>
       </div>
     </form>
   `);
@@ -2227,7 +2282,7 @@ function openNewAppointmentModal(preselectedContactId = '') {
   const contactSel = $('#rdv-contact');
   const motifInp = $('#rdv-motif');
   const titleInp = $('#rdv-title');
-  let titleManuallyEdited = false;
+  let titleManuallyEdited = isEdit;
 
   const autoUpdateTitle = () => {
     if (titleManuallyEdited) return;
@@ -2244,7 +2299,19 @@ function openNewAppointmentModal(preselectedContactId = '') {
   titleInp.oninput = () => {
     titleManuallyEdited = true;
   };
-  contactSel.onchange = autoUpdateTitle;
+  contactSel.onchange = () => {
+    if (isEdit) {
+      // Update title gracefully if user swaps the contact on an existing RDV
+      const c = contacts.find((x) => x.id === contactSel.value);
+      const motif = motifInp.value.trim() || 'Rendez-vous';
+      if (c) {
+        const name = `${c.prenom || ''} ${c.nom || ''}`.trim() || c.fullName;
+        titleInp.value = `${motif} — ${name}`;
+      }
+    } else {
+      autoUpdateTitle();
+    }
+  };
   motifInp.oninput = autoUpdateTitle;
 
   $('#btn-modal-close').onclick = closeModal;
@@ -2255,6 +2322,32 @@ function openNewAppointmentModal(preselectedContactId = '') {
       $('#rdv-location').value = btn.dataset.fillRdvAddr;
     };
   });
+
+  const delBtn = $('#btn-delete-rdv');
+  if (delBtn && isEdit) {
+    delBtn.onclick = async () => {
+      if (!window.confirm(`Supprimer le rendez-vous « ${existingEv.title} » ?`)) return;
+      try {
+        if (existingEv.source === 'google' && !app.settings.demoMode && getGoogleSession().connected) {
+          await deleteGoogleCalendarEvent(existingEv.calendarId, existingEv.id);
+        }
+        app.store.googleEventsCache = (app.store.googleEventsCache || []).filter(
+          (ev) => ev.key !== existingEv.key
+        );
+        app.store.localEvents = (app.store.localEvents || []).filter(
+          (ev) => ev.key !== existingEv.key
+        );
+        delete app.store.eventContactLinks[existingEv.key];
+        delete app.store.reminderStates[existingEv.key];
+        await saveStore();
+        closeModal();
+        showToast('Rendez-vous supprimé ✓');
+        renderApp();
+      } catch (err) {
+        showToast(`Erreur suppression RDV : ${err.message}`);
+      }
+    };
+  }
 
   $('#frm-new-rdv').onsubmit = async (e) => {
     e.preventDefault();
@@ -2272,11 +2365,98 @@ function openNewAppointmentModal(preselectedContactId = '') {
     const location = $('#rdv-location').value.trim();
     const motif = motifInp.value.trim();
     let description = $('#rdv-desc').value.trim();
-    if (contactObj && !description.includes(contactObj.phoneDisplay)) {
+    if (!isEdit && contactObj && !description.includes(contactObj.phoneDisplay)) {
       description = `${description ? description + '\n' : ''}Contact : ${getContactDisplayName(contactObj)} (${contactObj.phoneDisplay})`;
     }
 
     try {
+      if (isEdit) {
+        const oldKey = existingEv.key;
+        let newKey = oldKey;
+
+        if (existingEv.source === 'google' && !app.settings.demoMode && getGoogleSession().connected) {
+          const updated = await updateGoogleCalendarEvent(
+            existingEv.calendarId,
+            existingEv.id,
+            {
+              title,
+              location,
+              description,
+              motif,
+              contactId,
+              start: startDt.toISOString(),
+              end: endDt.toISOString()
+            },
+            { newCalendarId: calId }
+          );
+          const finalCalId = updated.targetCalendarId || calId;
+          newKey = `${finalCalId}::${updated.id || existingEv.id}`;
+
+          const nextEv = {
+            ...existingEv,
+            key: newKey,
+            calendarId: finalCalId,
+            calendarName: calObj?.summary || existingEv.calendarName,
+            calendarColor: calObj?.backgroundColor || existingEv.calendarColor,
+            isDedicatedCalendar: Boolean(calObj?.isDedicated),
+            title,
+            motif,
+            babelMotif: motif,
+            description,
+            location,
+            start: startDt.toISOString(),
+            end: endDt.toISOString(),
+            babelContactId: contactId || null
+          };
+
+          app.store.googleEventsCache = (app.store.googleEventsCache || []).map((ev) =>
+            ev.key === oldKey ? nextEv : ev
+          );
+        } else {
+          const effectiveCalId = calObj?.id || existingEv.calendarId;
+          newKey = `${effectiveCalId}::${existingEv.id}`;
+          const nextEv = {
+            ...existingEv,
+            key: newKey,
+            calendarId: effectiveCalId,
+            calendarName: calObj?.summary || existingEv.calendarName,
+            calendarColor: calObj?.backgroundColor || existingEv.calendarColor,
+            isDedicatedCalendar: Boolean(calObj?.isDedicated),
+            title,
+            motif,
+            babelMotif: motif,
+            description,
+            location,
+            start: startDt.toISOString(),
+            end: endDt.toISOString(),
+            babelContactId: contactId || null
+          };
+          app.store.localEvents = (app.store.localEvents || []).map((ev) =>
+            ev.key === oldKey ? nextEv : ev
+          );
+        }
+
+        // Migrate link & reminder state if calendar changed
+        if (newKey !== oldKey) {
+          if (app.store.reminderStates[oldKey]) {
+            app.store.reminderStates[newKey] = { ...app.store.reminderStates[oldKey], updatedAt: Date.now() };
+            delete app.store.reminderStates[oldKey];
+          }
+          delete app.store.eventContactLinks[oldKey];
+        }
+        if (contactId) {
+          app.store.eventContactLinks[newKey] = { contactId, updatedAt: Date.now() };
+        } else {
+          delete app.store.eventContactLinks[newKey];
+        }
+
+        await saveStore();
+        closeModal();
+        showToast('Rendez-vous mis à jour ✓');
+        renderApp();
+        return;
+      }
+
       let createdKey = '';
       if (!app.settings.demoMode && getGoogleSession().connected && calObj) {
         const created = await createGoogleCalendarEvent(calId, {
@@ -2298,6 +2478,7 @@ function openNewAppointmentModal(preselectedContactId = '') {
           isDedicatedCalendar: Boolean(calObj.isDedicated),
           title,
           motif,
+          babelMotif: motif,
           description,
           location,
           start: startDt.toISOString(),
@@ -2318,6 +2499,7 @@ function openNewAppointmentModal(preselectedContactId = '') {
           isDedicatedCalendar: true,
           title,
           motif,
+          babelMotif: motif,
           description,
           location,
           start: startDt.toISOString(),
@@ -2336,7 +2518,7 @@ function openNewAppointmentModal(preselectedContactId = '') {
       showToast('Rendez-vous créé et lié au contact ✓');
       renderApp();
     } catch (err) {
-      showToast(`Erreur création RDV : ${err.message}`);
+      showToast(`Erreur RDV : ${err.message}`);
     }
   };
 }
@@ -2660,6 +2842,10 @@ function bindActiveViewEvents() {
 
   $$('[data-link-event]').forEach((btn) => {
     btn.onclick = () => openLinkContactModal(btn.dataset.linkEvent);
+  });
+
+  $$('[data-edit-event]').forEach((btn) => {
+    btn.onclick = () => openAppointmentModal({ editEventKey: btn.dataset.editEvent });
   });
 
   // Agenda View
