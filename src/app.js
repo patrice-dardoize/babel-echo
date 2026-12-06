@@ -573,16 +573,19 @@ function renderShellChrome() {
   if (app.settings.demoMode) {
     pill.className = 'status-pill warn hide-mobile';
     pillText.textContent = t('statusDemo');
+    pill.title = 'Cliquer pour connecter Google';
     demoBanner.classList.remove('hidden');
     $('#lbl-demo-banner').textContent = t('demoBannerText');
     $('#btn-demo-connect-google').textContent = t('demoBannerBtn');
   } else if (session.connected) {
     pill.className = 'status-pill ok hide-mobile';
     pillText.textContent = session.email || t('statusGoogleConnected');
+    pill.title = 'Connecté — cliquer pour synchroniser';
     demoBanner.classList.add('hidden');
   } else {
     pill.className = 'status-pill warn hide-mobile';
     pillText.textContent = t('statusOffline');
+    pill.title = 'Hors-ligne — cliquer pour reconnecter Google';
     demoBanner.classList.add('hidden');
   }
 
@@ -612,6 +615,10 @@ function renderShellChrome() {
 
   const settingsTopics = getSettingsTopics();
   const settingsOpen = app.settings.settingsMenuOpen !== false;
+  const bioActive = Boolean(app.settings.webauthnCredId);
+  const pinActive = Boolean(app.settings.pinHash);
+  const lockReady = bioActive || pinActive;
+  const lockBadgeText = bioActive ? 'Biométrie' : pinActive ? 'PIN' : 'Inactif';
 
   $('#nav-items-bottom').innerHTML = `
     <button type="button" class="sidebar-section-toggle" id="btn-toggle-settings-group" aria-expanded="${settingsOpen}">
@@ -628,6 +635,13 @@ function renderShellChrome() {
         </button>`
         )
         .join('')}
+    </div>
+    <div class="sidebar-lock-sep">
+      <button type="button" class="nav-item nav-item-lock" id="btn-sidebar-lock" title="${escapeHtml(t('lockBtn'))} (Biométrie / PIN)">
+        <span class="nav-icon">🔒</span>
+        <span class="nav-label">${escapeHtml(t('lockBtn'))}</span>
+        <span class="lock-status-chip ${lockReady ? 'ready' : ''}">${lockBadgeText}</span>
+      </button>
     </div>
   `;
 
@@ -691,6 +705,11 @@ function renderShellChrome() {
       await saveSettings();
       renderShellChrome();
     };
+  }
+
+  const sidebarLockBtn = $('#btn-sidebar-lock');
+  if (sidebarLockBtn) {
+    sidebarLockBtn.onclick = () => showLockScreen();
   }
 }
 
@@ -2453,7 +2472,10 @@ function openContactEditorModal(contactId = null, { linkToEventKey = null } = {}
 
 function showLockScreen() {
   if (!app.settings.pinHash && !app.settings.webauthnCredId) {
-    showToast('Configurez la biométrie ou un code PIN dans Paramètres → Sécurité.');
+    app.nav = 'settings';
+    app.settingsTab = 'security';
+    renderApp();
+    showToast('Activez la biométrie ou un code PIN dans Sécurité & Identité pour verrouiller l\'appli.');
     return;
   }
   app.pinBuffer = '';
@@ -3375,9 +3397,8 @@ function bindGlobalEvents() {
   $('#btn-nav-collapse').onclick = toggleSidebarCollapse;
 
   $('#status-pill').onclick = () => {
-    app.nav = 'settings';
-    app.settingsTab = 'google';
-    renderApp();
+    const needsReconnect = !getGoogleSession().connected || app.settings.demoMode;
+    syncAllWithGoogle({ interactive: needsReconnect });
   };
 
   document.addEventListener('click', () => {
