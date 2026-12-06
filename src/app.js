@@ -626,6 +626,27 @@ async function syncAllWithGoogle({ interactive = false } = {}) {
 
 /* -------------------- Rendering Shell & Navigation -------------------- */
 
+function isMobileViewport() {
+  return window.innerWidth <= 820;
+}
+
+function buildFallbackAvatarSvg(nameOrEmail = '') {
+  const initial = String(nameOrEmail || '').trim().charAt(0).toUpperCase();
+  if (initial && /[A-Z0-9]/.test(initial)) {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="38" height="38">
+      <defs><linearGradient id="be-av-bg" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#0284c7"/><stop offset="100%" stop-color="#10b981"/></linearGradient></defs>
+      <rect width="64" height="64" fill="url(#be-av-bg)"/>
+      <text x="32" y="42" text-anchor="middle" fill="#ffffff" font-family="system-ui,sans-serif" font-size="28" font-weight="700">${escapeHtml(initial)}</text>
+    </svg>`;
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="38" height="38">
+    <defs><linearGradient id="be-av-bg" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#0284c7"/><stop offset="100%" stop-color="#10b981"/></linearGradient></defs>
+    <rect width="64" height="64" fill="url(#be-av-bg)"/>
+    <circle cx="32" cy="24" r="11" fill="#f8fafc" fill-opacity="0.92"/>
+    <path d="M13 56c2-11 10-17 19-17s17 6 19 17" fill="#f8fafc" fill-opacity="0.92"/>
+  </svg>`;
+}
+
 function renderShellChrome() {
   $('#brand-title').textContent = t('appTitle');
   $('#brand-subtitle').textContent = t('appSubtitle');
@@ -634,37 +655,95 @@ function renderShellChrome() {
   $('#lbl-sidebar-lang').textContent = getLang().toUpperCase();
   $('#lbl-sidebar-device').textContent = /Android/i.test(navigator.userAgent) ? 'Android PWA' : 'Windows / Web';
 
-  // Horizon selector labels
-  const selH = $('#sel-horizon');
-  selH.options[0].textContent = t('horizonToday');
-  selH.options[1].textContent = t('horizonTomorrow');
-  selH.options[2].textContent = t('horizon3Days');
-  selH.options[3].textContent = t('horizonWeek');
-  selH.options[4].textContent = t('horizon14Days');
-  selH.value = app.settings.horizon;
+  // Liquid Glass Period Dropdown (Full button on Desktop, Duration Icon on Mobile)
+  const horizonOpts = [
+    ['today', t('horizonToday'), 'Auj'],
+    ['tomorrow', t('horizonTomorrow'), '1j'],
+    ['3days', t('horizon3Days'), '3j'],
+    ['week', t('horizonWeek'), '7j'],
+    ['14days', t('horizon14Days'), '14j']
+  ];
+  const curOpt = horizonOpts.find((x) => x[0] === app.settings.horizon) || horizonOpts[3];
+  const hWrap = $('#topbar-horizon-dd');
+  if (hWrap) {
+    const mobile = isMobileViewport();
+    const triggerHtml = mobile
+      ? `
+        <button type="button" data-dd-toggle="horizon" class="mob-horizon-icon-btn" title="${escapeHtml(curOpt[1])}" aria-label="${escapeHtml(curOpt[1])}">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="18" rx="2"/>
+            <line x1="16" y1="2" x2="16" y2="6"/>
+            <line x1="8" y1="2" x2="8" y2="6"/>
+            <line x1="3" y1="10" x2="21" y2="10"/>
+            <polyline points="12 13 12 16 14.5 17.5"/>
+          </svg>
+          <span class="mob-horizon-badge">${escapeHtml(curOpt[2])}</span>
+        </button>`
+      : `
+        <button type="button" data-dd-toggle="horizon" class="glass-dd-btn" style="padding:7px 11px;font-size:12.5px;min-width:158px;" title="Période de référence">
+          <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;opacity:0.85;"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(curOpt[1])}</span>
+          </span>
+          <span style="opacity:0.75;">▾</span>
+        </button>`;
 
-  // Status pill & Demo banner
+    hWrap.innerHTML = `
+      ${triggerHtml}
+      ${
+        app.openDropdown === 'horizon'
+          ? `<div class="glass-dd-menu" style="left:auto;right:0;min-width:180px;">
+              ${horizonOpts
+                .map(
+                  ([val, lbl]) => `
+                <button type="button" class="glass-dd-item ${app.settings.horizon === val ? 'active' : ''}" data-dd-pick="horizon" data-dd-val="${val}">
+                  <span>${escapeHtml(lbl)}</span>${app.settings.horizon === val ? '<span>✓</span>' : ''}
+                </button>`
+                )
+                .join('')}
+            </div>`
+          : ''
+      }
+    `;
+  }
+
+  // Google Account Avatar (preserved even when disconnected, with Pause overlay)
   const session = getGoogleSession();
-  const pill = $('#status-pill');
-  const pillText = $('#status-pill-text');
+  const isGoogleActive = Boolean(session.connected && !app.settings.demoMode);
+  const avatarBtn = $('#btn-google-avatar');
+  const avatarClip = $('#avatar-img-clip');
+  const avatarPause = $('#avatar-pause-overlay');
   const demoBanner = $('#demo-banner');
 
+  if (avatarBtn && avatarClip && avatarPause) {
+    avatarBtn.classList.toggle('is-paused', !isGoogleActive);
+    avatarPause.classList.toggle('hidden', isGoogleActive);
+    const labelWho = session.knownEmail || session.name || 'Compte Google';
+    avatarBtn.title = isGoogleActive
+      ? `${labelWho} (Connecté) — Cliquer pour synchroniser`
+      : `${labelWho} (En pause / hors-ligne) — Cliquer pour reconnecter et synchroniser`;
+
+    if (session.picture) {
+      const existingImg = avatarClip.querySelector('img');
+      if (!existingImg || existingImg.dataset.src !== session.picture) {
+        avatarClip.innerHTML = `<img src="${escapeHtml(session.picture)}" data-src="${escapeHtml(session.picture)}" referrerpolicy="no-referrer" alt="${escapeHtml(labelWho)}" />`;
+        const imgEl = avatarClip.querySelector('img');
+        if (imgEl) {
+          imgEl.onerror = () => {
+            avatarClip.innerHTML = buildFallbackAvatarSvg(session.name || session.knownEmail);
+          };
+        }
+      }
+    } else {
+      avatarClip.innerHTML = buildFallbackAvatarSvg(session.name || session.knownEmail);
+    }
+  }
+
   if (app.settings.demoMode) {
-    pill.className = 'status-pill warn hide-mobile';
-    pillText.textContent = t('statusDemo');
-    pill.title = 'Cliquer pour connecter Google';
     demoBanner.classList.remove('hidden');
     $('#lbl-demo-banner').textContent = t('demoBannerText');
     $('#btn-demo-connect-google').textContent = t('demoBannerBtn');
-  } else if (session.connected) {
-    pill.className = 'status-pill ok hide-mobile';
-    pillText.textContent = session.email || t('statusGoogleConnected');
-    pill.title = 'Connecté — cliquer pour synchroniser';
-    demoBanner.classList.add('hidden');
   } else {
-    pill.className = 'status-pill warn hide-mobile';
-    pillText.textContent = t('statusOffline');
-    pill.title = 'Hors-ligne — cliquer pour reconnecter Google';
     demoBanner.classList.add('hidden');
   }
 
@@ -736,20 +815,80 @@ function renderShellChrome() {
     `
     : '';
 
-  // Mobile nav strip
-  const mobileItems = [...primaryItems, { id: 'settings', icon: '⚙️', label: t('navSettings') }];
-  $('#mobile-nav-strip').innerHTML = mobileItems
-    .map(
-      (item) => `
-      <button type="button" class="glass-btn glass-btn-sm ${app.nav === item.id ? 'glass-btn-active' : ''}" data-nav="${item.id}">
-        <span>${item.icon}</span>
-        <span>${escapeHtml(item.label)}</span>
-      </button>`
-    )
-    .join('');
+  // Mobile Screen Title Trigger + Popup Menu (<= 820px)
+  const mobWrap = $('#mobile-nav-wrap');
+  if (mobWrap) {
+    let curIcon = '💬';
+    let curLabel = t('navRelances');
+    if (app.nav === 'settings') {
+      const curTopic = settingsTopics.find((x) => x.id === app.settingsTab) || settingsTopics[0];
+      curIcon = curTopic.icon;
+      curLabel = curTopic.label;
+    } else {
+      const curItem = primaryItems.find((x) => x.id === app.nav) || primaryItems[0];
+      curIcon = curItem.icon;
+      curLabel = curItem.label;
+    }
+    const mobOpen = app.openDropdown === 'mobnav';
+
+    mobWrap.innerHTML = `
+      <button type="button" class="glass-panel mob-menu-trigger" data-dd-toggle="mobnav" aria-expanded="${mobOpen}">
+        <span style="display:inline-flex;align-items:center;gap:10px;min-width:0;">
+          <span class="nav-icon">${curIcon}</span>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(curLabel)}</span>
+        </span>
+        <span style="font-size:12px;opacity:0.8;">${mobOpen ? '▴' : '▾'}</span>
+      </button>
+      ${
+        mobOpen
+          ? `<div class="mob-menu-popup">
+              <div>
+                <div class="mob-menu-sec-title">${escapeHtml(t('navTitle'))}</div>
+                <div class="nav-items">
+                  ${primaryItems
+                    .map(
+                      (item) => `
+                    <button type="button" class="nav-item ${app.nav === item.id ? 'active' : ''}" data-nav="${item.id}">
+                      <span class="nav-icon">${item.icon}</span>
+                      <span class="nav-label">${escapeHtml(item.label)}</span>
+                      <span class="nav-badge">${item.badge}</span>
+                    </button>`
+                    )
+                    .join('')}
+                </div>
+              </div>
+
+              <div class="mob-menu-sep">
+                <div class="mob-menu-sec-title">${escapeHtml(t('settingsTitle'))}</div>
+                <div class="nav-items">
+                  ${settingsTopics
+                    .map(
+                      (topic) => `
+                    <button type="button" class="nav-item ${app.nav === 'settings' && app.settingsTab === topic.id ? 'active' : ''}" data-stab="${topic.id}">
+                      <span class="nav-icon">${topic.icon}</span>
+                      <span class="nav-label">${escapeHtml(topic.label)}</span>
+                    </button>`
+                    )
+                    .join('')}
+                </div>
+              </div>
+
+              <div class="mob-menu-sep">
+                <button type="button" class="nav-item nav-item-lock" data-mob-lock="1">
+                  <span class="nav-icon">🔒</span>
+                  <span class="nav-label">${escapeHtml(t('lockBtn'))}</span>
+                  <span class="lock-status-chip ${lockReady ? 'ready' : ''}">${lockBadgeText}</span>
+                </button>
+              </div>
+            </div>`
+          : ''
+      }
+    `;
+  }
 
   $$('[data-nav]').forEach((btn) => {
-    btn.onclick = () => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
       app.nav = btn.dataset.nav;
       app.openDropdown = null;
       renderApp();
@@ -757,7 +896,8 @@ function renderShellChrome() {
   });
 
   $$('[data-stab]').forEach((btn) => {
-    btn.onclick = () => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
       app.nav = 'settings';
       app.settingsTab = btn.dataset.stab;
       app.openDropdown = null;
@@ -770,12 +910,21 @@ function renderShellChrome() {
     };
   });
 
+  $$('[data-mob-lock]').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      app.openDropdown = null;
+      renderApp();
+      showLockScreen();
+    };
+  });
+
   const toggleSettingsGroup = $('#btn-toggle-settings-group');
   if (toggleSettingsGroup) {
     toggleSettingsGroup.onclick = async () => {
       app.settings.settingsMenuOpen = !(app.settings.settingsMenuOpen !== false);
       await saveSettings();
-      renderShellChrome();
+      renderApp();
     };
   }
 
@@ -817,43 +966,37 @@ function renderRelancesView() {
   const viewMode = app.settings.viewMode || 'cards';
 
   return `
-    <!-- KPI Strip -->
+    <!-- Clickable KPI Count Badges acting directly as filters -->
     <div class="kpi-grid">
-      <div class="glass-card kpi-card">
+      <button type="button" class="glass-card kpi-card kpi-filter-card ${app.filterStatus === 'all' ? 'active' : ''}" data-rfilter="all">
         <span class="kpi-label">${t('kpiUpcoming')}</span>
         <span class="kpi-val">${counts.all}</span>
-      </div>
-      <div class="glass-card kpi-card">
+      </button>
+      <button type="button" class="glass-card kpi-card kpi-filter-card ${app.filterStatus === 'to_prepare' ? 'active' : ''}" data-rfilter="to_prepare">
         <span class="kpi-label">${t('kpiToPrepare')}</span>
         <span class="kpi-val">${counts.to_prepare}</span>
-      </div>
-      <div class="glass-card kpi-card">
+      </button>
+      <button type="button" class="glass-card kpi-card kpi-filter-card ${app.filterStatus === 'prepared' ? 'active' : ''}" data-rfilter="prepared">
         <span class="kpi-label">${t('kpiPrepared')}</span>
         <span class="kpi-val cyan">${counts.prepared}</span>
-      </div>
-      <div class="glass-card kpi-card">
+      </button>
+      <button type="button" class="glass-card kpi-card kpi-filter-card ${app.filterStatus === 'verify' ? 'active' : ''}" data-rfilter="verify">
         <span class="kpi-label">${t('kpiVerify')}</span>
         <span class="kpi-val amber">${counts.verify}</span>
-      </div>
-      <div class="glass-card kpi-card">
+      </button>
+      <button type="button" class="glass-card kpi-card kpi-filter-card ${app.filterStatus === 'sent' ? 'active' : ''}" data-rfilter="sent">
         <span class="kpi-label">${t('kpiSent')}</span>
         <span class="kpi-val emerald">${counts.sent}</span>
-      </div>
+      </button>
     </div>
 
-    <!-- Toolbar -->
+    <!-- Compact Search + Batch Prepare + View Mode Bar -->
     <div class="glass-panel toolbar">
-      <div class="toolbar-group">
-        <button type="button" class="glass-btn glass-btn-sm ${app.filterStatus === 'all' ? 'glass-btn-active' : ''}" data-rfilter="all">${t('filterAll')} (${counts.all})</button>
-        <button type="button" class="glass-btn glass-btn-sm ${app.filterStatus === 'to_prepare' ? 'glass-btn-active' : ''}" data-rfilter="to_prepare">${t('filterToPrepare')} (${counts.to_prepare})</button>
-        <button type="button" class="glass-btn glass-btn-sm ${app.filterStatus === 'prepared' ? 'glass-btn-active' : ''}" data-rfilter="prepared">${t('filterPrepared')} (${counts.prepared})</button>
-        <button type="button" class="glass-btn glass-btn-sm ${app.filterStatus === 'verify' ? 'glass-btn-active' : ''}" data-rfilter="verify">${t('filterVerify')} (${counts.verify})</button>
-        <button type="button" class="glass-btn glass-btn-sm ${app.filterStatus === 'sent' ? 'glass-btn-active' : ''}" data-rfilter="sent">${t('filterSent')} (${counts.sent})</button>
+      <div class="toolbar-group" style="flex:1;min-width:180px;">
+        <input id="inp-relance-search" type="search" class="glass-input search-input" style="flex:1;max-width:340px;" value="${escapeHtml(app.search)}" placeholder="${escapeHtml(t('searchPlaceholder'))}" />
       </div>
 
       <div class="toolbar-group">
-        <input id="inp-relance-search" type="search" class="glass-input search-input" value="${escapeHtml(app.search)}" placeholder="${escapeHtml(t('searchPlaceholder'))}" />
-
         ${
           counts.to_prepare > 0
             ? `<button id="btn-batch-prepare" type="button" class="glass-btn glass-btn-sm glass-btn-primary">✓ ${t('prepareAllReady')} (${counts.to_prepare})</button>`
@@ -941,7 +1084,6 @@ function renderRelancesView() {
                               <span class="mono" style="color:var(--text-muted);">${escapeHtml(contact.phoneDisplay)}</span>
                               ${renderSourcePill(contact.source)}
                             </div>
-                            <button type="button" class="glass-btn glass-btn-sm" data-link-event="${escapeHtml(event.key)}">${t('btnChangeContact')}</button>
                           `
                           : `
                             <div style="color:var(--accent-amber);font-weight:600;">
@@ -1324,21 +1466,6 @@ function renderTemplatesView() {
 /* -------------------- View 5: Paramètres (1 écran dédié par rubrique, style Babel Flickr) -------------------- */
 
 function renderSettingsView() {
-  const topics = getSettingsTopics();
-  const mobileTopicBar = `
-    <div class="settings-topic-bar glass-panel">
-      ${topics
-        .map(
-          (topic) => `
-        <button type="button" class="glass-btn glass-btn-sm ${app.settingsTab === topic.id ? 'glass-btn-active' : ''}" data-stab-inline="${topic.id}">
-          <span>${topic.icon}</span>
-          <span>${escapeHtml(topic.label)}</span>
-        </button>`
-        )
-        .join('')}
-    </div>
-  `;
-
   let body = '';
 
   if (app.settingsTab === 'google') {
@@ -1933,7 +2060,7 @@ function renderSettingsView() {
     `;
   }
 
-  return `${mobileTopicBar}${body}`;
+  return body;
 }
 
 /* -------------------- Modals -------------------- */
@@ -3190,6 +3317,10 @@ function bindActiveViewEvents() {
         await saveSettings();
         applyThemeAndAppearance();
         renderApp();
+      } else if (kind === 'horizon') {
+        app.settings.horizon = val;
+        await saveSettings();
+        renderApp();
       } else if (kind === 'calendar') {
         app.settings.defaultTargetCalendarId = val;
         app.settings.selectedCalendarIds = [val];
@@ -3683,17 +3814,23 @@ function renderApp() {
 /* -------------------- Global Event Wiring & Bootstrap -------------------- */
 
 function bindGlobalEvents() {
-  const toggleSidebarCollapse = async () => {
+  const toggleSidebarCollapse = async (e) => {
+    if (isMobileViewport()) {
+      if (e) e.stopPropagation();
+      app.openDropdown = app.openDropdown === 'mobnav' ? null : 'mobnav';
+      renderApp();
+      return;
+    }
     app.settings.navCollapsed = !app.settings.navCollapsed;
     await saveSettings();
     applyThemeAndAppearance();
-    renderShellChrome();
+    renderApp();
   };
 
   $('#btn-brand-home').onclick = toggleSidebarCollapse;
   $('#btn-nav-collapse').onclick = toggleSidebarCollapse;
 
-  $('#status-pill').onclick = () => {
+  $('#btn-google-avatar').onclick = () => {
     const needsReconnect = !getGoogleSession().connected || app.settings.demoMode;
     syncAllWithGoogle({ interactive: needsReconnect });
   };
@@ -3705,15 +3842,16 @@ function bindGlobalEvents() {
     }
   });
 
-  $('#sel-horizon').onchange = async (e) => {
-    app.settings.horizon = e.target.value;
-    await saveSettings();
-    renderApp();
-  };
+  let wasMob = isMobileViewport();
+  window.addEventListener('resize', () => {
+    const nowMob = isMobileViewport();
+    if (nowMob !== wasMob) {
+      wasMob = nowMob;
+      renderApp();
+    }
+  });
 
   $('#btn-top-new-rdv').onclick = () => openNewAppointmentModal('');
-  $('#btn-sync').onclick = () => syncAllWithGoogle({ interactive: !getGoogleSession().connected });
-  $('#btn-lock').onclick = showLockScreen;
 
   $('#btn-demo-connect-google').onclick = () => syncAllWithGoogle({ interactive: true });
   $('#btn-demo-exit').onclick = async () => {

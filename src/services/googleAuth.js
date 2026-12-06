@@ -6,6 +6,7 @@ const GOOGLE_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_USERINFO_ENDPOINT = 'https://www.googleapis.com/oauth2/v3/userinfo';
 const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
 const SESSION_KV_KEY = 'google_session';
+const PROFILE_KV_KEY = 'google_profile_cache';
 const REFRESH_MARGIN_MS = 120 * 1000;
 
 let accessToken = null;
@@ -23,8 +24,15 @@ function getRedirectUri() {
 }
 
 async function saveGoogleSession() {
-  if (!accessToken) return;
   try {
+    if (cachedEmail || cachedName || cachedPicture) {
+      await kvSet(PROFILE_KV_KEY, {
+        email: cachedEmail || null,
+        name: cachedName || null,
+        picture: cachedPicture || null
+      });
+    }
+    if (!accessToken) return;
     await kvSet(SESSION_KV_KEY, {
       accessToken,
       tokenExpiresAt,
@@ -41,6 +49,12 @@ async function saveGoogleSession() {
 export async function restoreGoogleSession(clientId = APP_CONFIG.googleClientId) {
   if (clientId) lastClientId = clientId;
   try {
+    const profile = await kvGet(PROFILE_KV_KEY, null);
+    if (profile) {
+      if (profile.email) cachedEmail = profile.email;
+      if (profile.name) cachedName = profile.name;
+      if (profile.picture) cachedPicture = profile.picture;
+    }
     const saved = await kvGet(SESSION_KV_KEY, null);
     if (!saved) return getGoogleSession();
     if (saved.email) cachedEmail = saved.email;
@@ -76,10 +90,9 @@ export async function disconnectGoogle() {
   const prevToken = accessToken;
   accessToken = null;
   tokenExpiresAt = 0;
-  cachedEmail = null;
-  cachedName = null;
-  cachedPicture = null;
   cachedScope = '';
+  // Keep cachedEmail / cachedName / cachedPicture in memory & PROFILE_KV_KEY
+  // so the user's Google avatar stays displayed with the Pause overlay!
   try {
     if (prevToken && window.google?.accounts?.oauth2?.revoke) {
       window.google.accounts.oauth2.revoke(prevToken, () => {});
