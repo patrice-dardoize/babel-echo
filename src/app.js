@@ -1534,7 +1534,7 @@ function renderSettingsView() {
           <p class="panel-sub">${escapeHtml(t('settingsAppearanceSub'))}</p>
         </div>
 
-        <div class="glass-card settings-subcard">
+        <div class="glass-card settings-subcard ${app.openDropdown ? 'has-open-dd' : ''}">
           <div class="form-grid-2">
             <div>
               <span class="field-label">${escapeHtml(t('themeLbl'))}</span>

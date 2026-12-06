@@ -848,10 +848,17 @@ a { color: inherit; text-decoration: none; }
 .field-label { display: block; font-size: 12.5px; font-weight: 600; color: var(--text-muted); margin-bottom: 6px; }
 .btn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .settings-subcard {
+  position: relative;
+  z-index: 1;
+  overflow: visible;
   padding: 15px 16px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+.settings-subcard.has-open-dd,
+.settings-subcard:has(.glass-dd-menu) {
+  z-index: 40;
 }
 .settings-grid {
   display: grid;
