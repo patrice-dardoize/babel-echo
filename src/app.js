@@ -37,6 +37,7 @@ import { buildDemoDataset } from './core/demoData.js';
 import {
   connectGoogle,
   disconnectGoogle,
+  ensureGoogleToken,
   getGoogleSession
 } from './services/googleAuth.js';
 import {
@@ -344,6 +345,10 @@ function getAllCalendars() {
   return app.store.calendarsCache || [];
 }
 
+function isRealGoogleCalendar(cal) {
+  return Boolean(cal && cal.id && !cal.id.startsWith('demo-') && !cal.id.startsWith('local-'));
+}
+
 function getActiveCalendarIds() {
   const cals = getAllCalendars();
   if (app.settings.selectedCalendarIds?.length) {
@@ -511,6 +516,62 @@ async function syncAllWithGoogle({ interactive = false } = {}) {
       app.settings.selectedCalendarIds = defaults.length ? defaults : [dedicated.id];
     }
 
+    // 2.5 Upload any pending local-only events created while offline/expired token into Google Calendar
+    const pendingLocal = (app.store.localEvents || []).filter((ev) => ev.source === 'local');
+    let uploadedLocalCount = 0;
+    if (pendingLocal.length) {
+      const writableCals = calendars.filter((c) => c.writable !== false);
+      const fallbackCal =
+        writableCals.find((c) => c.id === app.settings.defaultTargetCalendarId) ||
+        dedicated ||
+        writableCals[0];
+      const remainingLocal = [];
+
+      for (const ev of pendingLocal) {
+        const destCal = writableCals.find((c) => c.id === ev.calendarId) || fallbackCal;
+        if (!destCal) {
+          remainingLocal.push(ev);
+          continue;
+        }
+        try {
+          const linkedContactId =
+            app.store.eventContactLinks[ev.key]?.contactId || ev.babelContactId || '';
+          const created = await createGoogleCalendarEvent(destCal.id, {
+            title: ev.title,
+            location: ev.location || '',
+            description: ev.description || '',
+            motif: ev.babelMotif || ev.motif || '',
+            contactId: linkedContactId,
+            start: ev.start,
+            end: ev.end
+          });
+          const newKey = `${destCal.id}::${created.id}`;
+          if (app.store.eventContactLinks[ev.key]) {
+            app.store.eventContactLinks[newKey] = {
+              ...app.store.eventContactLinks[ev.key],
+              updatedAt: Date.now()
+            };
+            delete app.store.eventContactLinks[ev.key];
+          }
+          if (app.store.reminderStates[ev.key]) {
+            app.store.reminderStates[newKey] = {
+              ...app.store.reminderStates[ev.key],
+              updatedAt: Date.now()
+            };
+            delete app.store.reminderStates[ev.key];
+          }
+          uploadedLocalCount++;
+        } catch (err) {
+          console.warn('Pending local event upload failed:', err);
+          remainingLocal.push(ev);
+        }
+      }
+      app.store.localEvents = [
+        ...(app.store.localEvents || []).filter((ev) => ev.source !== 'local'),
+        ...remainingLocal
+      ];
+    }
+
     // 3. Fetch upcoming events across selected calendars (15 days)
     const activeCals = calendars.filter((c) => app.settings.selectedCalendarIds.includes(c.id));
     app.store.googleEventsCache = await fetchUpcomingGoogleEvents(activeCals, { daysAhead: 16 });
@@ -537,7 +598,11 @@ async function syncAllWithGoogle({ interactive = false } = {}) {
     app.lastSyncAt = Date.now();
     await saveSettings();
     await saveStore({ pushDrive: false });
-    showToast('Calendriers, contacts et relances synchronisés avec Google ✓');
+    showToast(
+      uploadedLocalCount > 0
+        ? `Synchronisé avec Google ✓ (${uploadedLocalCount} RDV local envoyé vers Google Calendar)`
+        : 'Calendriers, contacts et relances synchronisés avec Google ✓'
+    );
   } catch (err) {
     console.error(err);
     showToast(`Erreur synchro Google : ${err.message}`);
@@ -850,6 +915,7 @@ function renderRelancesView() {
                           <span style="color:var(--text-dim);display:inline-flex;align-items:center;gap:5px;">
                             <span class="cal-dot" style="background:${escapeHtml(event.calendarColor || '#38bdf8')}"></span>
                             ${escapeHtml(event.calendarName || 'Agenda')}
+                            ${event.source === 'local' ? '<span style="color:var(--accent-amber);font-weight:600;">· Local (non synchro)</span>' : ''}
                           </span>
                         </div>
                         <h3 class="rdv-title">${escapeHtml(event.title)}</h3>
@@ -2358,7 +2424,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
     delBtn.onclick = async () => {
       if (!window.confirm(`Supprimer le rendez-vous « ${existingEv.title} » ?`)) return;
       try {
-        if (existingEv.source === 'google' && !app.settings.demoMode && getGoogleSession().connected) {
+        if (existingEv.source === 'google' && !app.settings.demoMode && navigator.onLine) {
           await deleteGoogleCalendarEvent(existingEv.calendarId, existingEv.id);
         }
         app.store.googleEventsCache = (app.store.googleEventsCache || []).filter(
@@ -2403,12 +2469,55 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
       if (isEdit) {
         const oldKey = existingEv.key;
         let newKey = oldKey;
+        const canWriteGoogle = !app.settings.demoMode && navigator.onLine && isRealGoogleCalendar(calObj);
 
-        if (existingEv.source === 'google' && !app.settings.demoMode && getGoogleSession().connected) {
-          const updated = await updateGoogleCalendarEvent(
-            existingEv.calendarId,
-            existingEv.id,
-            {
+        if (canWriteGoogle) {
+          const tok = await ensureGoogleToken(app.settings.googleClientId || APP_CONFIG.googleClientId, {
+            interactive: true
+          });
+          if (!tok.token) throw new Error('Reconnexion Google annulée');
+
+          if (existingEv.source === 'google') {
+            const updated = await updateGoogleCalendarEvent(
+              existingEv.calendarId,
+              existingEv.id,
+              {
+                title,
+                location,
+                description,
+                motif,
+                contactId,
+                start: startDt.toISOString(),
+                end: endDt.toISOString()
+              },
+              { newCalendarId: calId }
+            );
+            const finalCalId = updated.targetCalendarId || calId;
+            newKey = `${finalCalId}::${updated.id || existingEv.id}`;
+
+            const nextEv = {
+              ...existingEv,
+              key: newKey,
+              calendarId: finalCalId,
+              calendarName: calObj?.summary || existingEv.calendarName,
+              calendarColor: calObj?.backgroundColor || existingEv.calendarColor,
+              isDedicatedCalendar: Boolean(calObj?.isDedicated),
+              title,
+              motif,
+              babelMotif: motif,
+              description,
+              location,
+              start: startDt.toISOString(),
+              end: endDt.toISOString(),
+              babelContactId: contactId || null
+            };
+
+            app.store.googleEventsCache = (app.store.googleEventsCache || []).map((ev) =>
+              ev.key === oldKey ? nextEv : ev
+            );
+          } else {
+            // Promote a previously local-only event straight into Google Calendar on edit!
+            const created = await createGoogleCalendarEvent(calId, {
               title,
               location,
               description,
@@ -2416,32 +2525,28 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
               contactId,
               start: startDt.toISOString(),
               end: endDt.toISOString()
-            },
-            { newCalendarId: calId }
-          );
-          const finalCalId = updated.targetCalendarId || calId;
-          newKey = `${finalCalId}::${updated.id || existingEv.id}`;
-
-          const nextEv = {
-            ...existingEv,
-            key: newKey,
-            calendarId: finalCalId,
-            calendarName: calObj?.summary || existingEv.calendarName,
-            calendarColor: calObj?.backgroundColor || existingEv.calendarColor,
-            isDedicatedCalendar: Boolean(calObj?.isDedicated),
-            title,
-            motif,
-            babelMotif: motif,
-            description,
-            location,
-            start: startDt.toISOString(),
-            end: endDt.toISOString(),
-            babelContactId: contactId || null
-          };
-
-          app.store.googleEventsCache = (app.store.googleEventsCache || []).map((ev) =>
-            ev.key === oldKey ? nextEv : ev
-          );
+            });
+            newKey = `${calId}::${created.id}`;
+            app.store.localEvents = (app.store.localEvents || []).filter((ev) => ev.key !== oldKey);
+            app.store.googleEventsCache.push({
+              key: newKey,
+              id: created.id,
+              calendarId: calId,
+              calendarName: calObj.summary,
+              calendarColor: calObj.backgroundColor || '#10b981',
+              isDedicatedCalendar: Boolean(calObj.isDedicated),
+              title,
+              motif,
+              babelMotif: motif,
+              description,
+              location,
+              start: startDt.toISOString(),
+              end: endDt.toISOString(),
+              babelContactId: contactId || null,
+              htmlLink: created.htmlLink || '',
+              source: 'google'
+            });
+          }
         } else {
           const effectiveCalId = calObj?.id || existingEv.calendarId;
           newKey = `${effectiveCalId}::${existingEv.id}`;
@@ -2482,13 +2587,25 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
 
         await saveStore();
         closeModal();
-        showToast('Rendez-vous mis à jour ✓');
+        showToast(
+          canWriteGoogle
+            ? `Rendez-vous mis à jour dans Google Calendar (« ${calObj.summary} ») ✓`
+            : 'Rendez-vous mis à jour localement ✓'
+        );
         renderApp();
         return;
       }
 
       let createdKey = '';
-      if (!app.settings.demoMode && getGoogleSession().connected && calObj) {
+      let createdInGoogle = false;
+      const shouldPushGoogle = !app.settings.demoMode && navigator.onLine && isRealGoogleCalendar(calObj);
+
+      if (shouldPushGoogle) {
+        const tok = await ensureGoogleToken(app.settings.googleClientId || APP_CONFIG.googleClientId, {
+          interactive: true
+        });
+        if (!tok.token) throw new Error('Reconnexion Google annulée — RDV non créé');
+
         const created = await createGoogleCalendarEvent(calId, {
           title,
           location,
@@ -2499,6 +2616,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
           end: endDt.toISOString()
         });
         createdKey = `${calId}::${created.id}`;
+        createdInGoogle = true;
         app.store.googleEventsCache.push({
           key: createdKey,
           id: created.id,
@@ -2514,6 +2632,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
           start: startDt.toISOString(),
           end: endDt.toISOString(),
           babelContactId: contactId || null,
+          htmlLink: created.htmlLink || '',
           source: 'google'
         });
       } else {
@@ -2545,7 +2664,13 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
 
       await saveStore();
       closeModal();
-      showToast('Rendez-vous créé et lié au contact ✓');
+      showToast(
+        createdInGoogle
+          ? `Rendez-vous créé dans Google Calendar (« ${calObj.summary} ») ✓`
+          : app.settings.demoMode
+            ? 'Rendez-vous créé (mode démo) ✓'
+            : 'Rendez-vous enregistré localement (cliquez Synchro pour l\'envoyer vers Google)'
+      );
       renderApp();
     } catch (err) {
       showToast(`Erreur RDV : ${err.message}`);
@@ -3251,6 +3376,10 @@ function bindActiveViewEvents() {
       }
       const prov = getActiveCloudProvider();
       try {
+        if (prov.id === 'googleDrive') {
+          await syncAllWithGoogle({ interactive: true });
+          return;
+        }
         await prov.connect(app.settings);
         if (app.settings.demoMode) {
           app.settings.demoMode = false;

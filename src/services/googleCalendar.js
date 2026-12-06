@@ -58,15 +58,19 @@ export async function createNamedGoogleCalendar(summary, description = '') {
   const cleanName = String(summary || '').trim();
   if (!cleanName) throw new Error('Nom du calendrier requis');
 
-  const res = await googleApiFetch(`${CAL_BASE}/calendars`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      summary: cleanName,
-      description: description || `Calendrier créé depuis ${APP_CONFIG.appName}`,
-      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Paris'
-    })
-  });
+  const res = await googleApiFetch(
+    `${CAL_BASE}/calendars`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        summary: cleanName,
+        description: description || `Calendrier créé depuis ${APP_CONFIG.appName}`,
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Paris'
+      })
+    },
+    { interactive: true }
+  );
   if (!res.ok) throw new Error(await parseGoogleCalendarError(res, 'Création du calendrier échouée'));
   const created = await res.json();
   return {
@@ -164,11 +168,15 @@ export async function createGoogleCalendarEvent(calendarId, payload) {
     }
   };
 
-  const res = await googleApiFetch(`${CAL_BASE}/calendars/${calId}/events`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
-  });
+  const res = await googleApiFetch(
+    `${CAL_BASE}/calendars/${calId}/events`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    },
+    { interactive: true }
+  );
 
   if (!res.ok) {
     throw new Error(await parseGoogleCalendarError(res, 'Création RDV Google échouée'));
@@ -182,7 +190,7 @@ export async function updateGoogleCalendarEvent(calendarId, eventId, payload, { 
   // Move event between calendars if the user changed the target calendar
   if (newCalendarId && newCalendarId !== calendarId) {
     const moveUrl = `${CAL_BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}/move?destination=${encodeURIComponent(newCalendarId)}`;
-    const moveRes = await googleApiFetch(moveUrl, { method: 'POST' });
+    const moveRes = await googleApiFetch(moveUrl, { method: 'POST' }, { interactive: true });
     if (!moveRes.ok) {
       throw new Error(await parseGoogleCalendarError(moveRes, 'Déplacement du RDV échoué'));
     }
@@ -206,11 +214,15 @@ export async function updateGoogleCalendarEvent(calendarId, eventId, payload, { 
   };
 
   const url = `${CAL_BASE}/calendars/${encodeURIComponent(targetCalId)}/events/${encodeURIComponent(eventId)}`;
-  const res = await googleApiFetch(url, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
-  });
+  const res = await googleApiFetch(
+    url,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    },
+    { interactive: true }
+  );
 
   if (!res.ok) {
     throw new Error(await parseGoogleCalendarError(res, 'Modification RDV Google échouée'));
@@ -221,7 +233,7 @@ export async function updateGoogleCalendarEvent(calendarId, eventId, payload, { 
 
 export async function deleteGoogleCalendarEvent(calendarId, eventId) {
   const url = `${CAL_BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`;
-  const res = await googleApiFetch(url, { method: 'DELETE' });
+  const res = await googleApiFetch(url, { method: 'DELETE' }, { interactive: true });
   if (res.status === 204 || res.status === 200 || res.status === 410) return true;
   throw new Error(await parseGoogleCalendarError(res, 'Suppression RDV Google échouée'));
 }
