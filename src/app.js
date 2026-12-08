@@ -73,26 +73,58 @@ const KV_STORE = 'store';
 const BING_CACHE_KEY = 'be_bing_daily';
 
 const WALLPAPERS = [
+  { id: 'wp-aquatic', key: 'aquatic', cls: 'wp-aquatic' },
+  { id: 'wp-beach', key: 'beach', cls: 'wp-beach' },
   { id: 'wp-aurora', key: 'aurora', cls: 'wp-aurora' },
-  { id: 'wp-ocean', key: 'ocean', cls: 'wp-ocean' },
-  { id: 'wp-sunset', key: 'sunset', cls: 'wp-sunset' },
-  { id: 'wp-forest', key: 'forest', cls: 'wp-forest' },
-  { id: 'wp-amethyst', key: 'amethyst', cls: 'wp-amethyst' },
-  { id: 'wp-obsidian', key: 'obsidian', cls: 'wp-obsidian' },
+  { id: 'wp-starry', key: 'starry', cls: 'wp-starry' },
   { id: 'wp-spring', key: 'spring', cls: 'wp-spring' },
   { id: 'wp-summer', key: 'summer', cls: 'wp-summer' },
   { id: 'wp-autumn', key: 'autumn', cls: 'wp-autumn' },
   { id: 'wp-winter', key: 'winter', cls: 'wp-winter' },
-  { id: 'wp-starry', key: 'starry', cls: 'wp-starry' },
   { id: 'wp-bing', key: 'bing', cls: 'wp-bing' }
 ];
+const ALL_WALLPAPER_CLASSES = [
+  ...WALLPAPERS.map((w) => w.cls),
+  'wp-ocean',
+  'wp-sunset',
+  'wp-forest',
+  'wp-amethyst',
+  'wp-obsidian'
+];
+const LIGHT_WALLPAPERS = new Set(['wp-aquatic', 'wp-beach']);
+
+const ACCENT_PRESETS = {
+  blue:   { label: 'Bleu',      hex: '#2563eb', soft: 'rgba(37, 99, 235, 0.30)', softLight: 'rgba(37, 99, 235, 0.14)', border: 'rgba(96, 165, 250, 0.85)', borderLight: '#2563eb', fgLight: '#1e40af', fgDark: '#eff6ff', ring: 'rgba(59, 130, 246, 0.36)', grad: 'linear-gradient(135deg, #2563eb, #38bdf8)' },
+  violet: { label: 'Violet',    hex: '#7c3aed', soft: 'rgba(124, 58, 237, 0.28)', softLight: 'rgba(124, 58, 237, 0.14)', border: 'rgba(167, 139, 250, 0.85)', borderLight: '#7c3aed', fgLight: '#5b21b6', fgDark: '#f5f3ff', ring: 'rgba(139, 92, 246, 0.35)', grad: 'linear-gradient(135deg, #7c3aed, #a855f7)' },
+  teal:   { label: 'Turquoise', hex: '#0d9488', soft: 'rgba(13, 148, 136, 0.28)', softLight: 'rgba(13, 148, 136, 0.14)', border: 'rgba(45, 212, 191, 0.85)', borderLight: '#0f766e', fgLight: '#115e59', fgDark: '#f0fdfa', ring: 'rgba(20, 184, 166, 0.36)', grad: 'linear-gradient(135deg, #0ea5e9, #0d9488)' },
+  green:  { label: 'Vert',      hex: '#16a34a', soft: 'rgba(22, 163, 74, 0.28)', softLight: 'rgba(22, 163, 74, 0.14)', border: 'rgba(74, 222, 128, 0.85)', borderLight: '#15803d', fgLight: '#166534', fgDark: '#f0fdf4', ring: 'rgba(34, 197, 94, 0.36)', grad: 'linear-gradient(135deg, #16a34a, #10b981)' },
+  amber:  { label: 'Ambre',     hex: '#b45309', soft: 'rgba(180, 83, 9, 0.28)', softLight: 'rgba(180, 83, 9, 0.14)', border: 'rgba(251, 191, 36, 0.85)', borderLight: '#b45309', fgLight: '#92400e', fgDark: '#fffbeb', ring: 'rgba(245, 158, 11, 0.36)', grad: 'linear-gradient(135deg, #d97706, #b45309)' },
+  pink:   { label: 'Rose',      hex: '#be185d', soft: 'rgba(190, 24, 93, 0.28)', softLight: 'rgba(190, 24, 93, 0.14)', border: 'rgba(244, 114, 182, 0.85)', borderLight: '#be185d', fgLight: '#9d174d', fgDark: '#fdf2f8', ring: 'rgba(236, 72, 153, 0.36)', grad: 'linear-gradient(135deg, #ec4899, #be185d)' }
+};
+
+const UI_STYLE_ICONS = {
+  modern: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 9-9 9-9-9 9-9z"/></svg>`,
+  classic: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="8" y1="14" x2="16" y2="14"/></svg>`
+};
+
+const THEME_ICONS = {
+  auto: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" opacity="0.35"/></svg>`,
+  light: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>`,
+  dark: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`
+};
+
+const VIEWMODE_ICONS = {
+  cards: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>`,
+  list: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>`,
+  compact: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="5" height="4" rx="1"/><rect x="10" y="4" width="5" height="4" rx="1"/><rect x="17" y="4" width="4" height="4" rx="1"/><rect x="3" y="10" width="5" height="4" rx="1"/><rect x="10" y="10" width="5" height="4" rx="1"/><rect x="17" y="10" width="4" height="4" rx="1"/><rect x="3" y="16" width="5" height="4" rx="1"/><rect x="10" y="16" width="5" height="4" rx="1"/><rect x="17" y="16" width="4" height="4" rx="1"/></svg>`
+};
 
 function getSettingsTopics() {
   return [
+    { id: 'appearance', icon: '🎨', label: t('settingsNavAppearance') },
     { id: 'google', icon: '☁️', label: t('settingsNavGoogle') },
     { id: 'calendar', icon: '📅', label: t('settingsNavCalendar') },
     { id: 'matching', icon: '🔗', label: t('settingsNavMatching') },
-    { id: 'appearance', icon: '🎨', label: t('settingsNavAppearance') },
     { id: 'storage', icon: '💾', label: t('settingsNavStorage') },
     { id: 'install', icon: '📲', label: t('settingsNavInstall') },
     { id: 'security', icon: '🛡', label: t('settingsNavSecurity') },
@@ -104,7 +136,7 @@ const app = {
   settings: { ...DEFAULT_SETTINGS },
   store: createEmptyStore(),
   nav: 'relances', // relances | agenda | contacts | templates | settings
-  settingsTab: 'google', // google | matching | appearance | storage | security | about
+  settingsTab: 'appearance', // appearance | google | calendar | matching | storage | install | security | about
   openDropdown: null, // 'theme' | 'lang' | 'accent' | null
   bingImageUrl: null,
   filterStatus: 'all', // all | to_prepare | prepared | verify | sent
@@ -197,8 +229,10 @@ function buildDrivePayload() {
       horizon: app.settings.horizon || 'week',
       defaultDurationMin: app.settings.defaultDurationMin || 60,
       lang: app.settings.lang || 'auto',
+      uiStyle: app.settings.uiStyle === 'classic' ? 'classic' : 'modern',
       theme: app.settings.theme || 'auto',
-      accent: app.settings.accent || 'emerald',
+      accent: resolveAccentKey(app.settings.accent),
+      uiZoom: Math.max(85, Math.min(120, Number(app.settings.uiZoom) || 100)),
       wallpaper: app.settings.wallpaper === 'custom' ? 'wp-aurora' : app.settings.wallpaper || 'wp-aurora',
       viewMode: app.settings.viewMode || 'cards',
       updatedAt: app.settings.sharedPrefsUpdatedAt || 0
@@ -243,8 +277,10 @@ function applyMergedCloudPayload(merged) {
       app.settings.lang = prefs.lang;
       setLang(app.settings.lang);
     }
+    if (prefs.uiStyle) app.settings.uiStyle = prefs.uiStyle === 'classic' ? 'classic' : 'modern';
     if (prefs.theme) app.settings.theme = prefs.theme;
-    if (prefs.accent) app.settings.accent = prefs.accent;
+    if (prefs.accent) app.settings.accent = resolveAccentKey(prefs.accent);
+    if (prefs.uiZoom) app.settings.uiZoom = Math.max(85, Math.min(120, Number(prefs.uiZoom) || 100));
     if (prefs.wallpaper && !app.settings.customWallpaper) {
       app.settings.wallpaper = prefs.wallpaper;
     }
@@ -330,39 +366,79 @@ async function fetchBingDailyImage(force = false) {
   return cached?.url || null;
 }
 
+function resolveAccentKey(raw) {
+  if (raw === 'emerald') return 'teal';
+  return ACCENT_PRESETS[raw] ? raw : 'teal';
+}
+
+function resolveThemeSetting(setting = app.settings.theme) {
+  if (setting === 'light' || setting === 'dark') return setting;
+  return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+}
+
 function applyThemeAndAppearance() {
   const root = document.documentElement;
-  let theme = app.settings.theme || 'auto';
-  if (theme === 'auto') {
-    theme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-  }
+  const theme = resolveThemeSetting(app.settings.theme || 'auto');
+  const isClassic = app.settings.uiStyle === 'classic';
+  const accentKey = resolveAccentKey(app.settings.accent);
+  const acc = ACCENT_PRESETS[accentKey];
+
   root.setAttribute('data-theme', theme);
-  root.setAttribute('data-accent', app.settings.accent || 'emerald');
+  root.setAttribute('data-ui-style', isClassic ? 'classic' : 'modern');
+  root.setAttribute('data-accent', accentKey);
+
+  // Apply Babel Hub accent CSS tokens dynamically
+  root.style.setProperty('--accent-hex', acc.hex);
+  root.style.setProperty('--accent-soft', acc.soft);
+  root.style.setProperty('--accent-soft-light', acc.softLight);
+  root.style.setProperty('--accent-border', acc.border);
+  root.style.setProperty('--accent-border-light', acc.borderLight);
+  root.style.setProperty('--accent-text-light', acc.fgLight);
+  root.style.setProperty('--accent-text-dark', acc.fgDark);
+  root.style.setProperty('--accent-ring', acc.ring);
+  root.style.setProperty('--accent-grad', acc.grad);
+
+  // Interface zoom (85%..120%)
+  const zoom = Math.max(85, Math.min(120, Number(app.settings.uiZoom) || 100));
+  const container = $('#app-container');
+  if (container) container.style.zoom = `${zoom}%`;
+
   const metaTheme = document.querySelector('meta[name="theme-color"]');
-  if (metaTheme) metaTheme.setAttribute('content', theme === 'light' ? '#e2e8f0' : '#0f172a');
+  if (metaTheme) metaTheme.setAttribute('content', theme === 'light' ? '#f1f5f9' : '#0f172a');
 
   const backdrop = $('#app-backdrop');
-  WALLPAPERS.forEach((w) => backdrop.classList.remove(w.cls));
+  const topbar = $('#app-topbar');
+  [backdrop, topbar].forEach((el) => {
+    if (!el) return;
+    ALL_WALLPAPER_CLASSES.forEach((cls) => el.classList.remove(cls));
+    el.style.backgroundImage = '';
+  });
 
-  if (app.settings.customWallpaper) {
-    backdrop.style.backgroundImage = `url("${app.settings.customWallpaper}")`;
-  } else {
-    const wp = app.settings.wallpaper || 'wp-aurora';
-    if (wp === 'wp-bing') {
-      backdrop.classList.add('wp-bing');
-      backdrop.style.backgroundImage = app.bingImageUrl ? `url("${app.bingImageUrl}")` : '';
+  const wp = app.settings.wallpaper || 'wp-aurora';
+  const isWpLight = !app.settings.customWallpaper && LIGHT_WALLPAPERS.has(wp);
+  root.setAttribute('data-backdrop-tone', isWpLight ? 'light' : 'dark');
+  if (topbar) {
+    if (isClassic) topbar.dataset.topbarTone = isWpLight ? 'light' : 'dark';
+    else delete topbar.dataset.topbarTone;
+  }
+
+  const target = isClassic ? topbar : backdrop;
+  if (target) {
+    if (app.settings.customWallpaper) {
+      target.style.backgroundImage = `url("${app.settings.customWallpaper}")`;
+    } else if (wp === 'wp-bing') {
+      target.classList.add('wp-bing');
+      if (app.bingImageUrl) target.style.backgroundImage = `url("${app.bingImageUrl}")`;
       fetchBingDailyImage().then((url) => {
         if (url && !app.settings.customWallpaper && app.settings.wallpaper === 'wp-bing') {
-          backdrop.style.backgroundImage = `url("${url}")`;
+          const dest = app.settings.uiStyle === 'classic' ? $('#app-topbar') : $('#app-backdrop');
+          if (dest) dest.style.backgroundImage = `url("${url}")`;
         }
-        const bingTile = document.querySelector('.wp-tile[data-wp="wp-bing"]');
-        if (url && bingTile) {
-          bingTile.style.backgroundImage = `url("${url}")`;
-        }
+        const bingThumb = document.querySelector('.wp-card[data-wp="wp-bing"] .wp-card-thumb');
+        if (url && bingThumb) bingThumb.style.backgroundImage = `url("${url}")`;
       });
     } else {
-      backdrop.style.backgroundImage = '';
-      backdrop.classList.add(wp);
+      target.classList.add(wp);
     }
   }
 
@@ -1047,25 +1123,17 @@ function renderRelancesView() {
       </button>
     </div>
 
-    <!-- Compact Search + Batch Prepare + View Mode Bar -->
+    <!-- Compact Search + Batch Prepare Bar -->
     <div class="glass-panel toolbar">
       <div class="toolbar-group" style="flex:1;min-width:180px;">
         <input id="inp-relance-search" type="search" class="glass-input search-input" style="flex:1;max-width:340px;" value="${escapeHtml(app.search)}" placeholder="${escapeHtml(t('searchPlaceholder'))}" />
       </div>
 
-      <div class="toolbar-group">
-        ${
-          counts.to_prepare > 0
-            ? `<button id="btn-batch-prepare" type="button" class="glass-btn glass-btn-sm glass-btn-primary">✓ ${t('prepareAllReady')} (${counts.to_prepare})</button>`
-            : ''
-        }
-
-        <div class="view-switcher hide-mobile">
-          <button type="button" class="view-btn ${viewMode === 'cards' ? 'active' : ''}" data-viewmode="cards" title="${t('viewCards')}">▦</button>
-          <button type="button" class="view-btn ${viewMode === 'list' ? 'active' : ''}" data-viewmode="list" title="${t('viewList')}">☰</button>
-          <button type="button" class="view-btn ${viewMode === 'compact' ? 'active' : ''}" data-viewmode="compact" title="${t('viewCompact')}">≡</button>
-        </div>
-      </div>
+      ${
+        counts.to_prepare > 0
+          ? `<div class="toolbar-group"><button id="btn-batch-prepare" type="button" class="glass-btn glass-btn-sm glass-btn-primary">✓ ${t('prepareAllReady')} (${counts.to_prepare})</button></div>`
+          : ''
+      }
     </div>
 
     <!-- Reminder Cards / List -->
@@ -1210,6 +1278,7 @@ function renderRelancesView() {
 function renderAgendaView() {
   const activeCal = getActiveCalendar();
   const items = getEnrichedEvents({ respectHorizon: true });
+  const viewMode = app.settings.viewMode || 'cards';
 
   // Group by YYYY-MM-DD
   const groups = new Map();
@@ -1258,42 +1327,105 @@ function renderAgendaView() {
                 (g) => `
             <section class="agenda-day-group">
               <div class="agenda-day-header">${escapeHtml(g.label)}</div>
-              ${g.items
-                .map(({ event, contact, status }) => {
-                  const startT = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(new Date(event.start));
-                  const endT = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(new Date(event.end));
-                  return `
-                    <div class="glass-card glass-card-hover agenda-event-row">
-                      <div style="display:flex;align-items:center;gap:12px;min-width:0;">
-                        <div class="time-chip mono" style="text-align:center;">
-                          ${startT}<br><span style="font-size:10.5px;opacity:0.8;">${endT}</span>
-                        </div>
-                        <div style="min-width:0;">
-                          <div style="font-weight:700;font-size:14.5px;">${escapeHtml(event.title)}</div>
-                          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
-                            ${event.location ? `📍 ${escapeHtml(event.location)} · ` : ''}${escapeHtml(event.calendarName || 'Agenda')}
-                            ${event.source === 'local' ? ' · <span style="color:var(--accent-amber);font-weight:600;">Local</span>' : ''}
+              <div class="agenda-grid-${viewMode}">
+                ${g.items
+                  .map(({ event, contact, status }) => {
+                    const startT = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(new Date(event.start));
+                    const endT = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(new Date(event.end));
+
+                    if (viewMode === 'compact') {
+                      return `
+                        <div class="glass-card glass-card-hover agenda-compact-row">
+                          <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap;min-width:0;">
+                            <span class="time-chip mono">${startT} – ${endT}</span>
+                            <strong style="font-size:13.5px;">${escapeHtml(event.title)}</strong>
+                            ${event.source === 'local' ? '<span style="color:var(--accent-amber);font-size:11.5px;font-weight:600;">Local</span>' : ''}
+                          </div>
+                          <div class="rdv-actions-group">
+                            ${
+                              contact
+                                ? `${renderSourcePill(contact.source)} <span class="hide-mobile" style="font-size:12px;color:var(--text-muted);">${escapeHtml(getContactDisplayName(contact))}</span>`
+                                : `<button type="button" class="glass-btn glass-btn-sm" data-link-event="${escapeHtml(event.key)}">⚠ ${t('btnLinkContact')}</button>`
+                            }
+                            <button type="button" class="glass-btn glass-btn-sm" data-edit-event="${escapeHtml(event.key)}" title="Modifier ou supprimer ce rendez-vous">✏️</button>
+                            ${
+                              contact
+                                ? `<button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-open-sms-modal="${escapeHtml(event.key)}" title="${status === 'sent' ? 'Relancé ✓' : 'SMS'}">💬</button>`
+                                : ''
+                            }
                           </div>
                         </div>
-                      </div>
+                      `;
+                    }
 
-                      <div class="rdv-actions-group">
-                        ${
-                          contact
-                            ? `${renderSourcePill(contact.source)} <span style="font-size:12.5px;">${escapeHtml(getContactDisplayName(contact))}</span>`
-                            : `<button type="button" class="glass-btn glass-btn-sm" data-link-event="${escapeHtml(event.key)}">⚠ ${t('btnLinkContact')}</button>`
-                        }
-                        <button type="button" class="glass-btn glass-btn-sm" data-edit-event="${escapeHtml(event.key)}" title="Modifier ou supprimer ce rendez-vous">✏️ Modifier</button>
-                        ${
-                          contact
-                            ? `<button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-open-sms-modal="${escapeHtml(event.key)}">💬 ${status === 'sent' ? 'Relancé ✓' : 'SMS'}</button>`
-                            : ''
-                        }
+                    if (viewMode === 'cards') {
+                      return `
+                        <article class="glass-card glass-card-hover agenda-card">
+                          <div style="display:flex;flex-direction:column;gap:7px;">
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                              <span class="time-chip mono">${startT} – ${endT}</span>
+                              <span style="font-size:11.5px;color:var(--text-dim);">
+                                ${escapeHtml(event.calendarName || 'Agenda')}${event.source === 'local' ? ' · <span style="color:var(--accent-amber);font-weight:600;">Local</span>' : ''}
+                              </span>
+                            </div>
+                            <div style="font-weight:700;font-size:14.5px;">${escapeHtml(event.title)}</div>
+                            ${event.location ? `<div style="font-size:12px;color:var(--text-muted);">📍 ${escapeHtml(event.location)}</div>` : ''}
+                          </div>
+
+                          <div class="contact-card-actions">
+                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                              ${
+                                contact
+                                  ? `${renderSourcePill(contact.source)} <span style="font-size:12.5px;">${escapeHtml(getContactDisplayName(contact))}</span>`
+                                  : `<button type="button" class="glass-btn glass-btn-sm" data-link-event="${escapeHtml(event.key)}">⚠ ${t('btnLinkContact')}</button>`
+                              }
+                            </div>
+                            <div class="rdv-actions-group">
+                              <button type="button" class="glass-btn glass-btn-sm" data-edit-event="${escapeHtml(event.key)}" title="Modifier ou supprimer ce rendez-vous">✏️ Modifier</button>
+                              ${
+                                contact
+                                  ? `<button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-open-sms-modal="${escapeHtml(event.key)}">💬 ${status === 'sent' ? 'Relancé ✓' : 'SMS'}</button>`
+                                  : ''
+                              }
+                            </div>
+                          </div>
+                        </article>
+                      `;
+                    }
+
+                    return `
+                      <div class="glass-card glass-card-hover agenda-event-row">
+                        <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+                          <div class="time-chip mono" style="text-align:center;">
+                            ${startT}<br><span style="font-size:10.5px;opacity:0.8;">${endT}</span>
+                          </div>
+                          <div style="min-width:0;">
+                            <div style="font-weight:700;font-size:14.5px;">${escapeHtml(event.title)}</div>
+                            <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
+                              ${event.location ? `📍 ${escapeHtml(event.location)} · ` : ''}${escapeHtml(event.calendarName || 'Agenda')}
+                              ${event.source === 'local' ? ' · <span style="color:var(--accent-amber);font-weight:600;">Local</span>' : ''}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div class="rdv-actions-group">
+                          ${
+                            contact
+                              ? `${renderSourcePill(contact.source)} <span style="font-size:12.5px;">${escapeHtml(getContactDisplayName(contact))}</span>`
+                              : `<button type="button" class="glass-btn glass-btn-sm" data-link-event="${escapeHtml(event.key)}">⚠ ${t('btnLinkContact')}</button>`
+                          }
+                          <button type="button" class="glass-btn glass-btn-sm" data-edit-event="${escapeHtml(event.key)}" title="Modifier ou supprimer ce rendez-vous">✏️ Modifier</button>
+                          ${
+                            contact
+                              ? `<button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-open-sms-modal="${escapeHtml(event.key)}">💬 ${status === 'sent' ? 'Relancé ✓' : 'SMS'}</button>`
+                              : ''
+                          }
+                        </div>
                       </div>
-                    </div>
-                  `;
-                })
-                .join('')}
+                    `;
+                  })
+                  .join('')}
+              </div>
             </section>`
               )
               .join('')
@@ -1353,47 +1485,89 @@ function renderContactsView() {
       <input id="inp-contact-search" type="search" class="glass-input search-input" value="${escapeHtml(app.contactSearch)}" placeholder="Rechercher nom, numéro…" />
     </div>
 
-    <div class="contacts-grid">
+    <div class="contacts-grid-${app.settings.viewMode || 'cards'}">
       ${
         !filtered.length
           ? `<div class="glass-panel" style="padding:32px;text-align:center;color:var(--text-muted);grid-column:1/-1;">Aucun contact trouvé.</div>`
           : filtered
-              .map(
-                (c) => `
-            <article class="glass-card glass-card-hover contact-card">
-              <div>
-                <div class="contact-card-head">
-                  <div>
-                    <div class="contact-name">${escapeHtml(getContactDisplayName(c))}</div>
-                    <div class="contact-phone mono">${escapeHtml(c.phoneDisplay)}</div>
-                  </div>
-                  ${renderSourcePill(c.source)}
-                </div>
-                ${c.email ? `<div class="contact-note" style="margin-top:5px;">✉ ${escapeHtml(c.email)}</div>` : ''}
-                ${c.note ? `<div class="contact-note" style="margin-top:4px;">${escapeHtml(c.note)}</div>` : ''}
-                ${
-                  c.otherSources?.length
-                    ? `<div class="contact-note" style="margin-top:4px;">Également présent dans : ${c.otherSources.map((s) => (s === 'app' ? t('sourceApp') : s === 'google' ? t('sourceGoogle') : t('sourcePhone'))).join(', ')}</div>`
-                    : ''
-                }
-              </div>
+              .map((c) => {
+                const viewMode = app.settings.viewMode || 'cards';
+                const editBtn =
+                  c.source === 'app' || c.source === 'phone'
+                    ? `<button type="button" class="glass-btn glass-btn-sm" data-edit-contact="${escapeHtml(c.id)}" title="Modifier">✏️</button>`
+                    : '';
 
-              <div class="contact-card-actions">
-                <button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-rdv-from-contact="${escapeHtml(c.id)}">
-                  📅 ${t('btnNewRdvShort')}
-                </button>
-                <div class="rdv-actions-group">
-                  <a class="glass-btn glass-btn-sm" href="${buildSmsUri(c.phone, '', app.settings.defaultCountryCode)}" title="SMS rapide">📱</a>
-                  <a class="glass-btn glass-btn-sm glass-btn-whatsapp" href="${buildWhatsAppUrl(c.phone, '', app.settings.defaultCountryCode)}" target="_blank" rel="noopener" title="WhatsApp">💬</a>
-                  ${
-                    c.source === 'app' || c.source === 'phone'
-                      ? `<button type="button" class="glass-btn glass-btn-sm" data-edit-contact="${escapeHtml(c.id)}" title="Modifier">✏️</button>`
-                      : ''
-                  }
-                </div>
-              </div>
-            </article>`
-              )
+                if (viewMode === 'compact') {
+                  return `
+                    <article class="glass-card glass-card-hover contact-compact-row">
+                      <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap;min-width:0;">
+                        <strong style="font-size:13.5px;">${escapeHtml(getContactDisplayName(c))}</strong>
+                        <span class="mono" style="font-size:12.5px;color:var(--text-muted);">${escapeHtml(c.phoneDisplay)}</span>
+                        ${renderSourcePill(c.source)}
+                      </div>
+                      <div class="rdv-actions-group">
+                        <button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-rdv-from-contact="${escapeHtml(c.id)}" title="${escapeHtml(t('btnNewRdvShort'))}">📅</button>
+                        <a class="glass-btn glass-btn-sm" href="${buildSmsUri(c.phone, '', app.settings.defaultCountryCode)}" title="SMS rapide">📱</a>
+                        <a class="glass-btn glass-btn-sm glass-btn-whatsapp" href="${buildWhatsAppUrl(c.phone, '', app.settings.defaultCountryCode)}" target="_blank" rel="noopener" title="WhatsApp">💬</a>
+                        ${editBtn}
+                      </div>
+                    </article>`;
+                }
+
+                if (viewMode === 'list') {
+                  return `
+                    <article class="glass-card glass-card-hover contact-list-row">
+                      <div style="min-width:0;">
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                          <span class="contact-name">${escapeHtml(getContactDisplayName(c))}</span>
+                          ${renderSourcePill(c.source)}
+                        </div>
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:3px;font-size:12.5px;color:var(--text-muted);">
+                          <span class="mono">${escapeHtml(c.phoneDisplay)}</span>
+                          ${c.email ? `<span class="contact-note">· ✉ ${escapeHtml(c.email)}</span>` : ''}
+                          ${c.note ? `<span class="contact-note">· ${escapeHtml(c.note)}</span>` : ''}
+                        </div>
+                      </div>
+                      <div class="rdv-actions-group">
+                        <button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-rdv-from-contact="${escapeHtml(c.id)}">📅 ${t('btnNewRdvShort')}</button>
+                        <a class="glass-btn glass-btn-sm" href="${buildSmsUri(c.phone, '', app.settings.defaultCountryCode)}" title="SMS rapide">📱</a>
+                        <a class="glass-btn glass-btn-sm glass-btn-whatsapp" href="${buildWhatsAppUrl(c.phone, '', app.settings.defaultCountryCode)}" target="_blank" rel="noopener" title="WhatsApp">💬</a>
+                        ${editBtn}
+                      </div>
+                    </article>`;
+                }
+
+                return `
+                  <article class="glass-card glass-card-hover contact-card">
+                    <div>
+                      <div class="contact-card-head">
+                        <div>
+                          <div class="contact-name">${escapeHtml(getContactDisplayName(c))}</div>
+                          <div class="contact-phone mono">${escapeHtml(c.phoneDisplay)}</div>
+                        </div>
+                        ${renderSourcePill(c.source)}
+                      </div>
+                      ${c.email ? `<div class="contact-note" style="margin-top:5px;">✉ ${escapeHtml(c.email)}</div>` : ''}
+                      ${c.note ? `<div class="contact-note" style="margin-top:4px;">${escapeHtml(c.note)}</div>` : ''}
+                      ${
+                        c.otherSources?.length
+                          ? `<div class="contact-note" style="margin-top:4px;">Également présent dans : ${c.otherSources.map((s) => (s === 'app' ? t('sourceApp') : s === 'google' ? t('sourceGoogle') : t('sourcePhone'))).join(', ')}</div>`
+                          : ''
+                      }
+                    </div>
+
+                    <div class="contact-card-actions">
+                      <button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-rdv-from-contact="${escapeHtml(c.id)}">
+                        📅 ${t('btnNewRdvShort')}
+                      </button>
+                      <div class="rdv-actions-group">
+                        <a class="glass-btn glass-btn-sm" href="${buildSmsUri(c.phone, '', app.settings.defaultCountryCode)}" title="SMS rapide">📱</a>
+                        <a class="glass-btn glass-btn-sm glass-btn-whatsapp" href="${buildWhatsAppUrl(c.phone, '', app.settings.defaultCountryCode)}" target="_blank" rel="noopener" title="WhatsApp">💬</a>
+                        ${editBtn}
+                      </div>
+                    </div>
+                  </article>`;
+              })
               .join('')
       }
     </div>
@@ -1757,58 +1931,117 @@ function renderSettingsView() {
       </section>
     `;
   } else if (app.settingsTab === 'appearance') {
-    const themeOpts = [
-      ['auto', t('themeAuto')],
-      ['dark', t('themeDark')],
-      ['light', t('themeLight')]
-    ];
-    const langOpts = [
-      ['auto', t('langAuto')],
-      ['fr', '🇫🇷 Français'],
-      ['en', '🇬🇧 English']
-    ];
-    const accentOpts = [
-      ['emerald', t('accentEmerald')],
-      ['pink', t('accentPink')]
-    ];
+    const curUiStyle = app.settings.uiStyle === 'classic' ? 'classic' : 'modern';
+    const curTheme = app.settings.theme || 'auto';
+    const curViewMode = app.settings.viewMode || 'cards';
+    const curAccent = resolveAccentKey(app.settings.accent);
+    const curZoom = Math.max(85, Math.min(120, Number(app.settings.uiZoom) || 100));
 
-    const curThemeLbl = (themeOpts.find((x) => x[0] === app.settings.theme) || themeOpts[0])[1];
-    const curLangLbl = (langOpts.find((x) => x[0] === app.settings.lang) || langOpts[0])[1];
-    const curAccentLbl = (accentOpts.find((x) => x[0] === (app.settings.accent || 'emerald')) || accentOpts[0])[1];
+    const langOpts = [
+      ['auto', `${t('langAuto')} (${getLang().toUpperCase()})`],
+      ['fr', 'Français'],
+      ['en', 'English']
+    ];
+    const curLangLbl = (langOpts.find((x) => x[0] === (app.settings.lang || 'auto')) || langOpts[0])[1];
+
+    const renderTileBtn = ({ active, attr, val, icon, label, title = '' }) => `
+      <button type="button" class="appearance-tile-btn ${active ? 'active' : ''}" data-${attr}="${escapeHtml(val)}"${title ? ` title="${escapeHtml(title)}"` : ''}>
+        ${icon}
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;">${escapeHtml(label)}</span>
+      </button>
+    `;
+
+    const wpCards = WALLPAPERS.map((w) => {
+      const isAct = !app.settings.customWallpaper && app.settings.wallpaper === w.id;
+      const extraStyle =
+        w.id === 'wp-bing' && app.bingImageUrl
+          ? `style="background-image:url('${escapeHtml(app.bingImageUrl)}');"`
+          : '';
+      const label = t(`wallpapers.${w.key}`) || w.key;
+      return `
+        <button type="button" class="wp-card ${isAct ? 'active' : ''}" data-wp="${w.id}">
+          <div class="wp-card-thumb ${w.cls}" ${extraStyle}></div>
+          <div class="wp-card-cap">${escapeHtml(label)}</div>
+        </button>
+      `;
+    }).join('');
+
+    const customActive = app.settings.customWallpaper ? 'active' : '';
+    const customThumbStyle = app.settings.customWallpaper
+      ? `style="background-image:url('${escapeHtml(app.settings.customWallpaper)}');"`
+      : '';
+    const customCard = `
+      <div class="wp-card wp-card-custom ${customActive}" data-pick-custom-wp="true" role="button" tabindex="0">
+        <div class="wp-card-thumb" ${customThumbStyle}>
+          ${app.settings.customWallpaper ? '' : '<span class="wp-card-custom-plus">+</span>'}
+          ${
+            app.settings.customWallpaper
+              ? `<button type="button" class="wp-swatch-clear" data-clear-custom-wp="true" title="${escapeHtml(t('clearCustomWp'))}">✕</button>`
+              : ''
+          }
+        </div>
+        <div class="wp-card-cap">${escapeHtml(t('wallpapers.custom'))}</div>
+      </div>
+    `;
 
     body = `
       <section class="settings-screen">
         <div>
-          <h2 class="panel-title">🎨 ${escapeHtml(t('settingsAppearanceTitle'))}</h2>
-          <p class="panel-sub">${escapeHtml(t('settingsAppearanceSub'))}</p>
+          <h2 class="panel-title">${escapeHtml(t('settingsAppearanceTitle'))}</h2>
         </div>
 
-        <div class="glass-card settings-subcard ${app.openDropdown ? 'has-open-dd' : ''}">
-          <div class="form-grid-2">
-            <div>
-              <span class="field-label">${escapeHtml(t('themeLbl'))}</span>
-              <div class="glass-dd">
-                <button type="button" class="glass-dd-btn" data-dd-toggle="theme">
-                  <span>${escapeHtml(curThemeLbl)}</span><span>▾</span>
-                </button>
-                ${
-                  app.openDropdown === 'theme'
-                    ? `<div class="glass-dd-menu">
-                        ${themeOpts
-                          .map(
-                            ([val, lbl]) => `
-                          <button type="button" class="glass-dd-item ${app.settings.theme === val ? 'active' : ''}" data-dd-pick="theme" data-dd-val="${val}">
-                            <span>${escapeHtml(lbl)}</span>${app.settings.theme === val ? '<span>✓</span>' : ''}
-                          </button>`
-                          )
-                          .join('')}
-                      </div>`
-                    : ''
-                }
+        <div class="gen-layout-grid">
+          <!-- Left Column (Babel Hub layout) -->
+          <div class="gen-left-col">
+            <div class="appearance-section">
+              <span class="field-label">${escapeHtml(t('uiStyleLbl'))}</span>
+              <div class="appearance-tile-grid-2">
+                ${renderTileBtn({ active: curUiStyle === 'modern', attr: 'set-uistyle', val: 'modern', icon: UI_STYLE_ICONS.modern, label: t('uiStyleModern') })}
+                ${renderTileBtn({ active: curUiStyle === 'classic', attr: 'set-uistyle', val: 'classic', icon: UI_STYLE_ICONS.classic, label: t('uiStyleClassic') })}
               </div>
             </div>
 
-            <div>
+            <div class="appearance-section">
+              <span class="field-label">${escapeHtml(t('themeLbl'))}</span>
+              <div class="appearance-tile-grid-3">
+                ${renderTileBtn({ active: curTheme === 'auto', attr: 'set-theme', val: 'auto', icon: THEME_ICONS.auto, label: t('themeAutoShort'), title: t('themeAuto') })}
+                ${renderTileBtn({ active: curTheme === 'light', attr: 'set-theme', val: 'light', icon: THEME_ICONS.light, label: t('themeLight') })}
+                ${renderTileBtn({ active: curTheme === 'dark', attr: 'set-theme', val: 'dark', icon: THEME_ICONS.dark, label: t('themeDark') })}
+              </div>
+            </div>
+
+            <div class="appearance-section">
+              <span class="field-label">${escapeHtml(t('viewModeLbl'))}</span>
+              <div class="appearance-tile-grid-3">
+                ${renderTileBtn({ active: curViewMode === 'cards', attr: 'set-viewmode', val: 'cards', icon: VIEWMODE_ICONS.cards, label: t('viewCards') })}
+                ${renderTileBtn({ active: curViewMode === 'list', attr: 'set-viewmode', val: 'list', icon: VIEWMODE_ICONS.list, label: t('viewList') })}
+                ${renderTileBtn({ active: curViewMode === 'compact', attr: 'set-viewmode', val: 'compact', icon: VIEWMODE_ICONS.compact, label: t('viewCompact') })}
+              </div>
+            </div>
+
+            <div class="appearance-section">
+              <span class="field-label">${escapeHtml(t('accentLbl'))}</span>
+              <div class="glass-panel accent-swatch-bar">
+                ${Object.entries(ACCENT_PRESETS)
+                  .map(
+                    ([key, cfg]) => `
+                  <button type="button" class="accent-swatch-btn ${curAccent === key ? 'active' : ''}" data-set-accent="${key}" style="background:${cfg.hex};" title="${escapeHtml(cfg.label)}"></button>`
+                  )
+                  .join('')}
+              </div>
+            </div>
+
+            <div class="appearance-section">
+              <span class="field-label">${escapeHtml(t('zoomLbl'))}</span>
+              <div class="zoom-control-row">
+                <button id="btn-zoom-dec" type="button" class="glass-panel zoom-step-btn" title="−">−</button>
+                <span id="lbl-zoom-val" class="glass-panel zoom-val-box">${curZoom} %</span>
+                <button id="btn-zoom-inc" type="button" class="glass-panel zoom-step-btn" title="+">+</button>
+                <button id="btn-zoom-reset" type="button" class="glass-panel zoom-reset-btn">${escapeHtml(t('zoomReset'))}</button>
+              </div>
+            </div>
+
+            <div class="appearance-section" style="position:relative;z-index:${app.openDropdown === 'lang' ? 40 : 20};">
               <span class="field-label">${escapeHtml(t('langLbl'))}</span>
               <div class="glass-dd">
                 <button type="button" class="glass-dd-btn" data-dd-toggle="lang">
@@ -1820,8 +2053,8 @@ function renderSettingsView() {
                         ${langOpts
                           .map(
                             ([val, lbl]) => `
-                          <button type="button" class="glass-dd-item ${app.settings.lang === val ? 'active' : ''}" data-dd-pick="lang" data-dd-val="${val}">
-                            <span>${escapeHtml(lbl)}</span>${app.settings.lang === val ? '<span>✓</span>' : ''}
+                          <button type="button" class="glass-dd-item ${(app.settings.lang || 'auto') === val ? 'active' : ''}" data-dd-pick="lang" data-dd-val="${val}">
+                            <span>${escapeHtml(lbl)}</span>${(app.settings.lang || 'auto') === val ? '<span>✓</span>' : ''}
                           </button>`
                           )
                           .join('')}
@@ -1832,54 +2065,13 @@ function renderSettingsView() {
             </div>
           </div>
 
-          <div style="max-width:340px;">
-            <span class="field-label">${escapeHtml(t('accentLbl'))}</span>
-            <div class="glass-dd">
-              <button type="button" class="glass-dd-btn" data-dd-toggle="accent">
-                <span>${escapeHtml(curAccentLbl)}</span><span>▾</span>
-              </button>
-              ${
-                app.openDropdown === 'accent'
-                  ? `<div class="glass-dd-menu">
-                      ${accentOpts
-                        .map(
-                          ([val, lbl]) => `
-                        <button type="button" class="glass-dd-item ${(app.settings.accent || 'emerald') === val ? 'active' : ''}" data-dd-pick="accent" data-dd-val="${val}">
-                          <span>${escapeHtml(lbl)}</span>${(app.settings.accent || 'emerald') === val ? '<span>✓</span>' : ''}
-                        </button>`
-                        )
-                        .join('')}
-                    </div>`
-                  : ''
-              }
+          <!-- Right Column (Babel Hub layout): Framed Wallpaper Gallery -->
+          <div class="gen-right-col">
+            <span class="field-label">${escapeHtml(t('wallpaperLbl'))}</span>
+            <div class="wallpaper-grid">
+              ${wpCards}
+              ${customCard}
             </div>
-          </div>
-        </div>
-
-        <div class="glass-card settings-subcard">
-          <div class="panel-header" style="align-items:center;">
-            <span class="field-label" style="margin:0;">${escapeHtml(t('wallpaperLbl'))}</span>
-            <div class="btn-row">
-              <button type="button" class="glass-btn glass-btn-sm" id="btn-refresh-bing">${escapeHtml(t('refreshBingBtn'))}</button>
-              <button type="button" class="glass-btn glass-btn-sm" id="btn-custom-wp">${escapeHtml(t('customWpBtn'))}</button>
-              ${
-                app.settings.customWallpaper
-                  ? `<button type="button" class="glass-btn glass-btn-sm" id="btn-reset-wp">${escapeHtml(t('resetWpBtn'))}</button>`
-                  : ''
-              }
-            </div>
-          </div>
-
-          <div class="wallpaper-grid">
-            ${WALLPAPERS.map((w) => {
-              const isAct = !app.settings.customWallpaper && app.settings.wallpaper === w.id;
-              const styleExtra =
-                w.id === 'wp-bing' && app.bingImageUrl
-                  ? `background-image:url('${escapeHtml(app.bingImageUrl)}'); background-size:cover; background-position:center;`
-                  : '';
-              const label = t(`wallpapers.${w.key}`) || w.key;
-              return `<button type="button" class="wp-tile ${w.cls} ${isAct ? 'active' : ''}" data-wp="${w.id}" style="${styleExtra}">${escapeHtml(label)}</button>`;
-            }).join('')}
           </div>
         </div>
       </section>
@@ -3909,40 +4101,95 @@ function bindActiveViewEvents() {
     };
   }
 
-  $$('[data-wp]').forEach((btn) => {
+  // Babel Hub Appearance controls
+  $$('[data-set-uistyle]').forEach((btn) => {
     btn.onclick = async () => {
-      app.settings.customWallpaper = null;
-      app.settings.wallpaper = btn.dataset.wp;
+      app.settings.uiStyle = btn.dataset.setUistyle === 'classic' ? 'classic' : 'modern';
       await saveSettings({ pushCloud: true });
       applyThemeAndAppearance();
       renderApp();
     };
   });
 
-  const btnRefreshBing = $('#btn-refresh-bing');
-  if (btnRefreshBing) {
-    btnRefreshBing.onclick = async () => {
-      showToast('Actualisation de la photo du jour Bing…');
-      const url = await fetchBingDailyImage(true);
-      if (url) {
-        app.settings.customWallpaper = null;
-        app.settings.wallpaper = 'wp-bing';
-        await saveSettings({ pushCloud: true });
-        applyThemeAndAppearance();
-        showToast('Photo du jour Bing actualisée ✓');
-      } else {
-        showToast('Impossible de récupérer la photo Bing hors-ligne');
-      }
+  $$('[data-set-theme]').forEach((btn) => {
+    btn.onclick = async () => {
+      app.settings.theme = btn.dataset.setTheme;
+      await saveSettings({ pushCloud: true });
+      applyThemeAndAppearance();
+      renderApp();
+    };
+  });
+
+  $$('[data-set-viewmode]').forEach((btn) => {
+    btn.onclick = async () => {
+      app.settings.viewMode = btn.dataset.setViewmode;
+      await saveSettings({ pushCloud: true });
+      renderApp();
+    };
+  });
+
+  $$('[data-set-accent]').forEach((btn) => {
+    btn.onclick = async () => {
+      app.settings.accent = resolveAccentKey(btn.dataset.setAccent);
+      await saveSettings({ pushCloud: true });
+      applyThemeAndAppearance();
+      renderApp();
+    };
+  });
+
+  const btnZoomDec = $('#btn-zoom-dec');
+  if (btnZoomDec) {
+    btnZoomDec.onclick = async () => {
+      app.settings.uiZoom = Math.max(85, (Number(app.settings.uiZoom) || 100) - 5);
+      await saveSettings({ pushCloud: true });
+      applyThemeAndAppearance();
+      renderApp();
+    };
+  }
+  const btnZoomInc = $('#btn-zoom-inc');
+  if (btnZoomInc) {
+    btnZoomInc.onclick = async () => {
+      app.settings.uiZoom = Math.min(120, (Number(app.settings.uiZoom) || 100) + 5);
+      await saveSettings({ pushCloud: true });
+      applyThemeAndAppearance();
+      renderApp();
+    };
+  }
+  const btnZoomReset = $('#btn-zoom-reset');
+  if (btnZoomReset) {
+    btnZoomReset.onclick = async () => {
+      app.settings.uiZoom = 100;
+      await saveSettings({ pushCloud: true });
+      applyThemeAndAppearance();
       renderApp();
     };
   }
 
-  const btnCustomWp = $('#btn-custom-wp');
-  if (btnCustomWp) btnCustomWp.onclick = () => $('#inp-custom-wp').click();
+  $$('[data-wp]').forEach((btn) => {
+    btn.onclick = async () => {
+      app.settings.customWallpaper = null;
+      app.settings.wallpaper = btn.dataset.wp;
+      await saveSettings({ pushCloud: true });
+      applyThemeAndAppearance();
+      if (btn.dataset.wp === 'wp-bing') {
+        fetchBingDailyImage(false).then((url) => {
+          if (url && !app.settings.customWallpaper && app.settings.wallpaper === 'wp-bing') {
+            applyThemeAndAppearance();
+            if (app.nav === 'settings' && app.settingsTab === 'appearance') renderApp();
+          }
+        });
+      }
+      renderApp();
+    };
+  });
 
-  const btnResetWp = $('#btn-reset-wp');
-  if (btnResetWp) {
-    btnResetWp.onclick = async () => {
+  $$('[data-pick-custom-wp]').forEach((btn) => {
+    btn.onclick = () => $('#inp-custom-wp').click();
+  });
+
+  $$('[data-clear-custom-wp]').forEach((btn) => {
+    btn.onclick = async (e) => {
+      e.stopPropagation();
       app.settings.customWallpaper = null;
       if (!app.settings.wallpaper || app.settings.wallpaper === 'custom') {
         app.settings.wallpaper = 'wp-aurora';
@@ -3952,7 +4199,7 @@ function bindActiveViewEvents() {
       showToast('Fond d\'écran réinitialisé ✓');
       renderApp();
     };
-  }
+  });
 
   const btnTestLock = $('#btn-test-lock');
   if (btnTestLock) btnTestLock.onclick = showLockScreen;
@@ -4293,8 +4540,8 @@ async function init() {
   bindGlobalEvents();
   fetchBingDailyImage().then((url) => {
     if (url && app.nav === 'settings' && app.settingsTab === 'appearance') {
-      const tile = document.querySelector('.wp-tile[data-wp="wp-bing"]');
-      if (tile) tile.style.backgroundImage = `url("${url}")`;
+      const thumb = document.querySelector('.wp-card[data-wp="wp-bing"] .wp-card-thumb');
+      if (thumb) thumb.style.backgroundImage = `url("${url}")`;
     }
   });
 

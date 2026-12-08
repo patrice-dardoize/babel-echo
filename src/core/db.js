@@ -84,8 +84,10 @@ export const DEFAULT_ADDRESS_TAGS = [
 
 export const DEFAULT_SETTINGS = {
   lang: 'auto',
+  uiStyle: 'modern', // 'modern' (Liquid Glass) | 'classic' (solid panels + topbar wallpaper)
   theme: 'auto',
-  accent: 'emerald', // 'emerald' (cyan-emerald) | 'pink' (Babel classic cyan-pink)
+  accent: 'teal', // 'blue' | 'violet' | 'teal' | 'green' | 'amber' | 'pink'
+  uiZoom: 100, // 85..120
   wallpaper: 'wp-aurora',
   customWallpaper: null,
   viewMode: 'cards', // 'cards' | 'list' | 'compact'
