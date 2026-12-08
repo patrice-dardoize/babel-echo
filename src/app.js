@@ -119,12 +119,19 @@ const VIEWMODE_ICONS = {
   compact: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="5" height="4" rx="1"/><rect x="10" y="4" width="5" height="4" rx="1"/><rect x="17" y="4" width="4" height="4" rx="1"/><rect x="3" y="10" width="5" height="4" rx="1"/><rect x="10" y="10" width="5" height="4" rx="1"/><rect x="17" y="10" width="4" height="4" rx="1"/><rect x="3" y="16" width="5" height="4" rx="1"/><rect x="10" y="16" width="5" height="4" rx="1"/><rect x="17" y="16" width="4" height="4" rx="1"/></svg>`
 };
 
+const DIRECTORY_DEFS = [
+  { id: 'app', icon: '✦', nameKey: 'sourceApp', descFr: 'Contacts privés Babel Echo (import .csv, synchronisés Windows ⇄ Android).', descEn: 'Private Babel Echo contacts (CSV import, synced across Windows & Android).' },
+  { id: 'google', icon: '🔵', nameKey: 'sourceGoogle', descFr: 'Contacts synchronisés depuis votre compte Google Contacts.', descEn: 'Contacts synced from your Google Contacts account.' },
+  { id: 'phone', icon: '📱', nameKey: 'sourcePhone', descFr: 'Contacts importés depuis votre téléphone Android ou fichier .vcf.', descEn: 'Contacts imported from your Android phone or .vcf file.' }
+];
+
 function getSettingsTopics() {
   return [
     { id: 'appearance', icon: '🎨', label: t('settingsNavAppearance') },
-    { id: 'google', icon: '☁️', label: t('settingsNavGoogle') },
     { id: 'calendar', icon: '📅', label: t('settingsNavCalendar') },
+    { id: 'directories', icon: '👥', label: t('settingsNavDirectories') },
     { id: 'matching', icon: '🔗', label: t('settingsNavMatching') },
+    { id: 'google', icon: '☁️', label: t('settingsNavGoogle') },
     { id: 'storage', icon: '💾', label: t('settingsNavStorage') },
     { id: 'install', icon: '📲', label: t('settingsNavInstall') },
     { id: 'security', icon: '🛡', label: t('settingsNavSecurity') },
@@ -219,12 +226,18 @@ function buildDrivePayload() {
     learnedAliases: app.store.learnedAliases || {},
     reminderStates: app.store.reminderStates || {},
     sharedPrefs: {
+      calendarSource: app.settings.calendarSource === 'google' ? 'google' : 'babelEcho',
+      googleCalendarId:
+        app.settings.googleCalendarId && !String(app.settings.googleCalendarId).startsWith('demo-')
+          ? app.settings.googleCalendarId
+          : null,
       defaultTargetCalendarId: cleanCalId,
       selectedCalendarIds: cleanCalId ? [cleanCalId] : [],
       signature: app.settings.signature || '',
       defaultAddress: getDefaultAddressValue(app.settings),
       addressTags: getNormalizedAddressTags(app.settings),
       defaultCountryCode: app.settings.defaultCountryCode || '+33',
+      enabledDirectories: getEnabledDirectories(),
       sourcePriority: app.settings.sourcePriority || ['app', 'google', 'phone'],
       horizon: app.settings.horizon || 'week',
       defaultDurationMin: app.settings.defaultDurationMin || 60,
@@ -251,6 +264,12 @@ function applyMergedCloudPayload(merged) {
 
   const prefs = merged.sharedPrefs;
   if (prefs && (prefs.updatedAt || 0) >= (app.settings.sharedPrefsUpdatedAt || 0)) {
+    if (prefs.calendarSource === 'google' || prefs.calendarSource === 'babelEcho') {
+      app.settings.calendarSource = prefs.calendarSource;
+    }
+    if (prefs.googleCalendarId) {
+      app.settings.googleCalendarId = prefs.googleCalendarId;
+    }
     if (prefs.defaultTargetCalendarId) {
       app.settings.defaultTargetCalendarId = prefs.defaultTargetCalendarId;
       app.settings.selectedCalendarIds = [prefs.defaultTargetCalendarId];
@@ -267,6 +286,13 @@ function applyMergedCloudPayload(merged) {
     } else if (typeof prefs.defaultAddress === 'string' && prefs.defaultAddress) {
       app.settings.defaultAddress = prefs.defaultAddress;
       app.settings.addressTags = getNormalizedAddressTags(app.settings);
+    }
+    if (prefs.enabledDirectories && typeof prefs.enabledDirectories === 'object') {
+      app.settings.enabledDirectories = {
+        app: prefs.enabledDirectories.app !== false,
+        google: prefs.enabledDirectories.google !== false,
+        phone: prefs.enabledDirectories.phone !== false
+      };
     }
     if (Array.isArray(prefs.sourcePriority) && prefs.sourcePriority.length) {
       app.settings.sourcePriority = prefs.sourcePriority;
@@ -462,14 +488,39 @@ function showToast(msg) {
 
 /* -------------------- Derived Domain Data -------------------- */
 
+function getEnabledDirectories() {
+  const raw = app.settings.enabledDirectories;
+  if (!raw || typeof raw !== 'object') {
+    return { app: true, google: true, phone: true };
+  }
+  return {
+    app: raw.app !== false,
+    google: raw.google !== false,
+    phone: raw.phone !== false
+  };
+}
+
+function getActiveDirectoryOrder() {
+  const enabled = getEnabledDirectories();
+  const base = Array.isArray(app.settings.sourcePriority) && app.settings.sourcePriority.length
+    ? [...app.settings.sourcePriority]
+    : ['app', 'google', 'phone'];
+  for (const k of ['app', 'google', 'phone']) {
+    if (!base.includes(k)) base.push(k);
+  }
+  return base.filter((k) => enabled[k]);
+}
+
 function getMergedContacts() {
+  const enabled = getEnabledDirectories();
+  const activeOrder = getActiveDirectoryOrder();
   return mergeContactsByPriority(
     {
-      appContacts: app.store.appContacts || [],
-      googleContacts: app.store.googleContactsCache || [],
-      phoneContacts: app.store.phoneContacts || []
+      appContacts: enabled.app ? app.store.appContacts || [] : [],
+      googleContacts: enabled.google ? app.store.googleContactsCache || [] : [],
+      phoneContacts: enabled.phone ? app.store.phoneContacts || [] : []
     },
-    app.settings.sourcePriority || ['app', 'google', 'phone'],
+    activeOrder.length ? activeOrder : ['app', 'google', 'phone'],
     app.settings.defaultCountryCode || '+33'
   );
 }
@@ -481,13 +532,22 @@ function getAllCalendars() {
 function getActiveCalendar() {
   const cals = getAllCalendars();
   if (!cals.length) return null;
+  if (app.settings.calendarSource === 'babelEcho') {
+    return (
+      cals.find((c) => c.id === app.settings.dedicatedCalendarId) ||
+      cals.find((c) => c.isDedicated) ||
+      cals[0]
+    );
+  }
   const preferredId =
+    app.settings.googleCalendarId ||
     app.settings.defaultTargetCalendarId ||
-    (Array.isArray(app.settings.selectedCalendarIds) && app.settings.selectedCalendarIds[0]) ||
-    app.settings.dedicatedCalendarId;
+    (Array.isArray(app.settings.selectedCalendarIds) && app.settings.selectedCalendarIds[0]);
+  const nonDedicated = cals.filter((c) => !c.isDedicated);
   return (
     cals.find((c) => c.id === preferredId) ||
-    cals.find((c) => c.isDedicated) ||
+    nonDedicated.find((c) => c.primary) ||
+    nonDedicated[0] ||
     cals[0]
   );
 }
@@ -657,12 +717,24 @@ async function syncAllWithGoogle({ interactive = false } = {}) {
     app.settings.dedicatedCalendarId = dedicated.id;
     app.store.calendarsCache = calendars;
 
-    // Ensure a single active synced calendar (Babel Echo dedicated by default)
-    const chosenId =
-      app.settings.defaultTargetCalendarId ||
-      (Array.isArray(app.settings.selectedCalendarIds) && app.settings.selectedCalendarIds[0]) ||
-      dedicated.id;
-    const activeCal = calendars.find((c) => c.id === chosenId) || dedicated;
+    // Ensure a single active synced calendar (Babel Echo dedicated vs chosen Google Calendar)
+    let activeCal = dedicated;
+    if (app.settings.calendarSource === 'google') {
+      const gChosenId =
+        app.settings.googleCalendarId ||
+        app.settings.defaultTargetCalendarId ||
+        (Array.isArray(app.settings.selectedCalendarIds) && app.settings.selectedCalendarIds[0]);
+      const nonDed = calendars.filter((c) => !c.isDedicated);
+      activeCal =
+        calendars.find((c) => c.id === gChosenId && !c.isDedicated) ||
+        nonDed.find((c) => c.primary) ||
+        nonDed[0] ||
+        dedicated;
+      app.settings.googleCalendarId = activeCal.isDedicated ? null : activeCal.id;
+    } else {
+      app.settings.calendarSource = 'babelEcho';
+      activeCal = dedicated;
+    }
     app.settings.defaultTargetCalendarId = activeCal.id;
     app.settings.selectedCalendarIds = [activeCal.id];
 
@@ -885,7 +957,7 @@ function renderShellChrome() {
   const tplCount = (app.store.templates || DEFAULT_TEMPLATES).length;
 
   const primaryItems = [
-    { id: 'relances', icon: '💬', label: t('navRelances'), badge: todoCount },
+    { id: 'relances', icon: '💬', label: t('navRelances'), badge: todoCount, primary: true },
     { id: 'agenda', icon: '📅', label: t('navAgenda'), badge: enriched.length },
     { id: 'contacts', icon: '👥', label: t('navContacts'), badge: contactsCount },
     { id: 'templates', icon: '📝', label: t('navTemplates'), badge: tplCount }
@@ -897,7 +969,7 @@ function renderShellChrome() {
       <button type="button" class="nav-item ${app.nav === item.id ? 'active' : ''}" data-nav="${item.id}" title="${escapeHtml(item.label)}">
         <span class="nav-icon">${item.icon}</span>
         <span class="nav-label">${escapeHtml(item.label)}</span>
-        <span class="nav-badge">${item.badge}</span>
+        <span class="nav-badge ${item.primary ? 'is-primary' : ''}">${item.badge}</span>
       </button>`
     )
     .join('');
@@ -982,7 +1054,7 @@ function renderShellChrome() {
                     <button type="button" class="nav-item ${app.nav === item.id ? 'active' : ''}" data-nav="${item.id}">
                       <span class="nav-icon">${item.icon}</span>
                       <span class="nav-label">${escapeHtml(item.label)}</span>
-                      <span class="nav-badge">${item.badge}</span>
+                      <span class="nav-badge ${item.primary ? 'is-primary' : ''}">${item.badge}</span>
                     </button>`
                     )
                     .join('')}
@@ -1435,6 +1507,12 @@ function renderAgendaView() {
 /* -------------------- View 3: Répertoires (Contacts multi-sources) -------------------- */
 
 function renderContactsView() {
+  const enabledDirs = getEnabledDirectories();
+  const activeOrder = getActiveDirectoryOrder();
+  if (app.contactSourceFilter !== 'all' && !enabledDirs[app.contactSourceFilter]) {
+    app.contactSourceFilter = 'all';
+  }
+
   const all = getMergedContacts();
   const counts = {
     all: all.length,
@@ -1453,16 +1531,19 @@ function renderContactsView() {
     return true;
   });
 
-  const prioLabel = (app.settings.sourcePriority || ['app', 'google', 'phone'])
-    .map((s) => (s === 'app' ? 'Babel Echo' : s === 'google' ? 'Google' : 'Téléphone'))
-    .join(' > ');
+  const medals = ['🥇', '🥈', '🥉'];
+  const prioLabel = activeOrder.length
+    ? activeOrder
+        .map((s, idx) => `${activeOrder.length >= 2 ? `${medals[idx]} ` : ''}${s === 'app' ? t('sourceApp') : s === 'google' ? t('sourceGoogle') : t('sourcePhone')}`)
+        .join(' › ')
+    : 'Aucun répertoire activé';
 
   return `
     <div class="glass-panel toolbar">
       <div>
-        <h2 style="margin:0;font-size:16px;">Répertoires unifiés (Téléphone · Google · Babel Echo)</h2>
+        <h2 style="margin:0;font-size:16px;">Répertoires unifiés</h2>
         <p style="margin:3px 0 0;font-size:12.5px;color:var(--text-muted);">
-          Priorité des doublons : <strong>${prioLabel}</strong> · Créez un rendez-vous directement depuis n'importe quelle fiche contact.
+          Priorité active : <strong>${escapeHtml(prioLabel)}</strong> · <button type="button" data-stab-inline="directories" style="background:none;border:none;padding:0;color:var(--accent-cyan);text-decoration:underline;cursor:pointer;font-size:12.5px;">Configurer</button>
         </p>
       </div>
       <div class="toolbar-group">
@@ -1476,9 +1557,12 @@ function renderContactsView() {
     <div class="glass-panel toolbar">
       <div class="toolbar-group">
         <button type="button" class="glass-btn glass-btn-sm ${app.contactSourceFilter === 'all' ? 'glass-btn-active' : ''}" data-cfilter="all">${t('sourceAll')} (${counts.all})</button>
-        <button type="button" class="glass-btn glass-btn-sm ${app.contactSourceFilter === 'google' ? 'glass-btn-active' : ''}" data-cfilter="google">🔵 ${t('sourceGoogle')} (${counts.google})</button>
-        <button type="button" class="glass-btn glass-btn-sm ${app.contactSourceFilter === 'phone' ? 'glass-btn-active' : ''}" data-cfilter="phone">📱 ${t('sourcePhone')} (${counts.phone})</button>
-        <button type="button" class="glass-btn glass-btn-sm ${app.contactSourceFilter === 'app' ? 'glass-btn-active' : ''}" data-cfilter="app">✦ ${t('sourceApp')} (${counts.app})</button>
+        ${activeOrder
+          .map((id) => {
+            const def = DIRECTORY_DEFS.find((d) => d.id === id);
+            return `<button type="button" class="glass-btn glass-btn-sm ${app.contactSourceFilter === id ? 'glass-btn-active' : ''}" data-cfilter="${id}">${def.icon} ${escapeHtml(t(def.nameKey))} (${counts[id]})</button>`;
+          })
+          .join('')}
       </div>
       <input id="inp-contact-search" type="search" class="glass-input search-input" value="${escapeHtml(app.contactSearch)}" placeholder="Rechercher nom, numéro…" />
     </div>
@@ -1766,10 +1850,34 @@ function renderSettingsView() {
     `;
   } else if (app.settingsTab === 'calendar') {
     const calendars = getAllCalendars();
-    const activeCal = getActiveCalendar();
-    const activeCalLabel = activeCal
-      ? `${activeCal.summary}${activeCal.isDedicated ? ' (Babel Echo par défaut)' : activeCal.primary ? ' (Principal Google)' : ''}`
-      : 'Babel Echo (par défaut)';
+    const googleCals = calendars.filter((c) => !c.isDedicated);
+    const calSource = app.settings.calendarSource === 'google' ? 'google' : 'babelEcho';
+    const session = getGoogleSession();
+    const activeGoogleCal =
+      googleCals.find((c) => c.id === (app.settings.googleCalendarId || app.settings.defaultTargetCalendarId)) ||
+      googleCals.find((c) => c.primary) ||
+      googleCals[0] ||
+      null;
+    const activeGoogleLabel = activeGoogleCal
+      ? `${activeGoogleCal.summary}${activeGoogleCal.primary ? ' (Principal Google)' : ''}`
+      : 'Connecter Google pour choisir un calendrier';
+
+    const calModes = [
+      {
+        id: 'babelEcho',
+        icon: '✦',
+        name: 'Calendrier Babel Echo',
+        badge: 'Par défaut',
+        desc: 'Utilise le calendrier dédié « Babel Echo », isolé de vos autres agendas.'
+      },
+      {
+        id: 'google',
+        icon: '📅',
+        name: 'Calendrier Google',
+        badge: session.connected ? 'Google Calendar' : 'Connexion requise',
+        desc: 'Synchronise avec un calendrier existant de votre compte Google ou créez-en un nouveau.'
+      }
+    ];
 
     body = `
       <section class="settings-screen">
@@ -1779,63 +1887,153 @@ function renderSettingsView() {
         </div>
 
         <div class="glass-card settings-subcard ${app.openDropdown === 'calendar' ? 'has-open-dd' : ''}">
-          <span class="field-label" style="margin:0;">Calendrier Google synchronisé (1 seul calendrier actif)</span>
-          <div class="glass-dd">
-            <button type="button" class="glass-dd-btn" data-dd-toggle="calendar">
-              <span style="display:inline-flex;align-items:center;gap:8px;min-width:0;">
-                <span class="cal-dot" style="background:${escapeHtml(activeCal?.backgroundColor || '#10b981')}"></span>
-                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(activeCalLabel)}</span>
-              </span>
-              <span>▾</span>
-            </button>
-            ${
-              app.openDropdown === 'calendar'
-                ? `<div class="glass-dd-menu">
-                    ${
-                      calendars.length
-                        ? calendars
-                            .map((cal) => {
-                              const isSel = activeCal && cal.id === activeCal.id;
-                              const tag = cal.isDedicated
-                                ? ' (Babel Echo par défaut)'
-                                : cal.primary
-                                  ? ' (Principal Google)'
-                                  : '';
-                              return `
-                              <button type="button" class="glass-dd-item ${isSel ? 'active' : ''}" data-dd-pick="calendar" data-dd-val="${escapeHtml(cal.id)}">
-                                <span style="display:inline-flex;align-items:center;gap:8px;min-width:0;">
-                                  <span class="cal-dot" style="background:${escapeHtml(cal.backgroundColor || '#38bdf8')}"></span>
-                                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cal.summary + tag)}</span>
-                                </span>
-                                ${isSel ? '<span>✓</span>' : ''}
-                              </button>`;
-                            })
-                            .join('')
-                        : `<div style="padding:8px 10px;font-size:12.5px;color:var(--text-dim);">Connectez votre compte Google pour lister vos calendriers.</div>`
-                    }
-                  </div>`
-                : ''
-            }
+          <span class="field-label" style="margin:0;">Source du calendrier</span>
+          <div class="provider-grid">
+            ${calModes
+              .map(
+                (m) => `
+              <button type="button" class="provider-card ${calSource === m.id ? 'active' : ''}" data-cal-mode="${m.id}">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <strong style="font-size:13.5px;">${m.icon} ${escapeHtml(m.name)}</strong>
+                  <span style="font-size:11px;opacity:0.8;">${escapeHtml(m.badge)}</span>
+                </div>
+                <div style="font-size:12px;color:var(--text-muted);line-height:1.4;">${escapeHtml(m.desc)}</div>
+              </button>`
+              )
+              .join('')}
           </div>
-          <p class="settings-desc">
-            Tous les rendez-vous lus pour vos relances SMS ainsi que les nouveaux rendez-vous créés depuis Babel Echo sont synchronisés uniquement avec ce calendrier dans Google Calendar.
-          </p>
+
+          ${
+            calSource === 'babelEcho'
+              ? `
+            <div style="padding-top:10px;border-top:1px solid var(--glass-border);display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-muted);">
+              <span class="cal-dot" style="background:#10b981;"></span>
+              <span>Calendrier actif : <strong style="color:var(--text-main);">Babel Echo</strong> (créé et géré automatiquement par l’application).</span>
+            </div>`
+              : `
+            <div style="padding-top:12px;border-top:1px solid var(--glass-border);display:flex;flex-direction:column;gap:12px;">
+              <div>
+                <span class="field-label">Calendrier Google à utiliser</span>
+                <div class="glass-dd">
+                  <button type="button" class="glass-dd-btn" data-dd-toggle="calendar">
+                    <span style="display:inline-flex;align-items:center;gap:8px;min-width:0;">
+                      <span class="cal-dot" style="background:${escapeHtml(activeGoogleCal?.backgroundColor || '#38bdf8')}"></span>
+                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(activeGoogleLabel)}</span>
+                    </span>
+                    <span>▾</span>
+                  </button>
+                  ${
+                    app.openDropdown === 'calendar'
+                      ? `<div class="glass-dd-menu">
+                          ${
+                            googleCals.length
+                              ? googleCals
+                                  .map((cal) => {
+                                    const isSel = activeGoogleCal && cal.id === activeGoogleCal.id;
+                                    const tag = cal.primary ? ' (Principal Google)' : '';
+                                    return `
+                                    <button type="button" class="glass-dd-item ${isSel ? 'active' : ''}" data-dd-pick="calendar" data-dd-val="${escapeHtml(cal.id)}">
+                                      <span style="display:inline-flex;align-items:center;gap:8px;min-width:0;">
+                                        <span class="cal-dot" style="background:${escapeHtml(cal.backgroundColor || '#38bdf8')}"></span>
+                                        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cal.summary + tag)}</span>
+                                      </span>
+                                      ${isSel ? '<span>✓</span>' : ''}
+                                    </button>`;
+                                  })
+                                  .join('')
+                              : `<div style="padding:8px 10px;font-size:12.5px;color:var(--text-dim);">Connectez votre compte Google pour lister vos calendriers.</div>`
+                          }
+                        </div>`
+                      : ''
+                  }
+                </div>
+              </div>
+
+              <div style="padding-top:10px;border-top:1px solid var(--glass-border);display:flex;flex-direction:column;gap:8px;">
+                <span class="field-label" style="margin:0;">Ou créer un nouveau calendrier Google</span>
+                <div class="form-grid-2">
+                  <label class="field-col">
+                    <span style="font-size:12px;color:var(--text-dim);">Nom du nouveau calendrier</span>
+                    <input id="inp-new-cal-name" type="text" class="glass-input" placeholder="Ex : Consultations, Clients…" />
+                  </label>
+                  <div style="display:flex;align-items:flex-end;">
+                    <button id="btn-create-new-cal" type="button" class="glass-btn glass-btn-primary" style="width:100%;">+ Créer et utiliser ce calendrier</button>
+                  </div>
+                </div>
+              </div>
+            </div>`
+          }
+        </div>
+      </section>
+    `;
+  } else if (app.settingsTab === 'directories') {
+    const enabledDirs = getEnabledDirectories();
+    const activeOrder = getActiveDirectoryOrder();
+    const medals = ['🥇', '🥈', '🥉'];
+    const rankTitles = ['1re priorité (Or)', '2e priorité (Argent)', '3e priorité (Bronze)'];
+    const isEn = getLang() === 'en';
+
+    body = `
+      <section class="settings-screen">
+        <div>
+          <h2 class="panel-title">👥 ${escapeHtml(t('settingsDirectoriesTitle'))}</h2>
+          <p class="panel-sub">${escapeHtml(t('settingsDirectoriesSub'))}</p>
         </div>
 
         <div class="glass-card settings-subcard">
-          <strong style="font-size:13.5px;">Créer un nouveau calendrier dans Google Calendar</strong>
-          <p class="settings-desc">
-            Créez un calendrier secondaire dédié (ex. <em>« Babel Echo »</em>, <em>« Consultations »</em>, <em>« Clients »</em>) : il reste séparé de votre agenda personnel tout en étant 100 % visible dans Google Calendar et deviendra votre calendrier synchronisé.
-          </p>
-          <div class="form-grid-2">
-            <label class="field-col">
-              <span>Nom du nouveau calendrier</span>
-              <input id="inp-new-cal-name" type="text" class="glass-input" placeholder="Ex : Consultations" />
-            </label>
-            <div style="display:flex;align-items:flex-end;">
-              <button id="btn-create-new-cal" type="button" class="glass-btn glass-btn-primary" style="width:100%;">+ Créer et utiliser ce calendrier</button>
-            </div>
+          <div class="field-row">
+            <span class="field-label" style="margin:0;">Répertoires actifs (${activeOrder.length} / 3)</span>
+            ${
+              activeOrder.length >= 2
+                ? `<span class="state-badge">${activeOrder.map((id, i) => `${medals[i]} ${escapeHtml(t(DIRECTORY_DEFS.find((d) => d.id === id).nameKey))}`).join(' › ')}</span>`
+                : `<span style="font-size:12px;color:var(--text-dim);">Cliquez sur un badge pour l’activer ou le désactiver</span>`
+            }
           </div>
+
+          <div class="dir-badge-grid">
+            ${DIRECTORY_DEFS.map((d) => {
+              const enabled = Boolean(enabledDirs[d.id]);
+              const rankIdx = activeOrder.indexOf(d.id);
+              const dName = t(d.nameKey);
+              const dDesc = isEn ? d.descEn : d.descFr;
+              return `
+                <div role="button" tabindex="0" class="dir-badge-card ${enabled ? 'is-enabled' : 'is-disabled'}" data-toggle-dir="${d.id}">
+                  <div>
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                      <strong style="font-size:13.5px;">${d.icon} ${escapeHtml(dName)}</strong>
+                      <span class="dir-status-pill ${enabled ? 'active' : ''}">${enabled ? '● Activé' : '○ Inactif'}</span>
+                    </div>
+                    <div style="font-size:12px;color:var(--text-muted);margin-top:6px;line-height:1.4;">${escapeHtml(dDesc)}</div>
+                  </div>
+
+                  <div class="dir-badge-footer">
+                    ${
+                      !enabled
+                        ? `<span style="font-size:11.5px;color:var(--text-dim);">Cliquer pour activer</span>`
+                        : activeOrder.length === 1
+                          ? `<span style="font-size:11.5px;font-weight:600;">🥇 Seul répertoire actif</span>`
+                          : `
+                            <span style="font-size:11.5px;color:var(--text-muted);font-weight:500;">Priorité :</span>
+                            <div class="medal-seg" role="group" aria-label="Priorité de ${escapeHtml(dName)}">
+                              ${activeOrder
+                                .map(
+                                  (_, idx) => `
+                                <button type="button" class="medal-btn medal-${idx} ${rankIdx === idx ? 'active' : ''}" data-set-dir-rank="${d.id}" data-dir-rank="${idx}" title="${rankTitles[idx]}">${medals[idx]}</button>`
+                                )
+                                .join('')}
+                            </div>`
+                    }
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+
+          ${
+            activeOrder.length === 0
+              ? `<div style="padding:10px 12px;border-radius:12px;border:1px solid rgba(251,191,36,0.48);background:rgba(251,191,36,0.14);font-size:12.5px;">⚠ Aucun répertoire n’est activé. Activez au moins un répertoire ci-dessus pour reconnaître vos contacts lors des relances.</div>`
+              : `<p class="settings-desc">En cas de contact présent dans plusieurs répertoires actifs, la médaille 🥇 prévaut sur 🥈 puis 🥉. Changer une médaille ajuste automatiquement les autres.</p>`
+          }
         </div>
       </section>
     `;
@@ -1861,15 +2059,6 @@ function renderSettingsView() {
               <input id="inp-set-cc" type="text" class="glass-input mono" value="${escapeHtml(app.settings.defaultCountryCode || '+33')}" />
             </label>
           </div>
-
-          <label class="field-col">
-            <span class="field-label" style="margin:0;">Priorité des répertoires en cas de doublon</span>
-            <select id="sel-source-priority" class="glass-select">
-              <option value="app,google,phone" ${(app.settings.sourcePriority || []).join(',') === 'app,google,phone' ? 'selected' : ''}>Babel Echo &gt; Google &gt; Téléphone</option>
-              <option value="google,app,phone" ${(app.settings.sourcePriority || []).join(',') === 'google,app,phone' ? 'selected' : ''}>Google &gt; Babel Echo &gt; Téléphone</option>
-              <option value="phone,google,app" ${(app.settings.sourcePriority || []).join(',') === 'phone,google,app' ? 'selected' : ''}>Téléphone &gt; Google &gt; Babel Echo</option>
-            </select>
-          </label>
 
           <div class="btn-row">
             <button id="btn-save-defaults" type="button" class="glass-btn glass-btn-primary">💾 Enregistrer les préférences</button>
@@ -3740,6 +3929,7 @@ function bindActiveViewEvents() {
   // Settings View (Dedicated screens + Babel Flickr Appearance & Language)
   $$('[data-stab-inline]').forEach((btn) => {
     btn.onclick = () => {
+      app.nav = 'settings';
       app.settingsTab = btn.dataset.stabInline;
       app.openDropdown = null;
       if (app.settingsTab === 'appearance' && !app.bingImageUrl) {
@@ -3786,17 +3976,97 @@ function bindActiveViewEvents() {
         await saveSettings({ pushCloud: true });
         renderApp();
       } else if (kind === 'calendar') {
+        app.settings.calendarSource = 'google';
+        app.settings.googleCalendarId = val;
         app.settings.defaultTargetCalendarId = val;
         app.settings.selectedCalendarIds = [val];
         await saveSettings({ pushCloud: true });
         const pickedCal = getAllCalendars().find((c) => c.id === val);
-        showToast(`Calendrier synchronisé : « ${pickedCal?.summary || val} » ✓`);
+        showToast(`Calendrier Google sélectionné : « ${pickedCal?.summary || val} » ✓`);
         if (!app.settings.demoMode && getGoogleSession().connected) {
           await syncAllWithGoogle();
         } else {
           renderApp();
         }
       }
+    };
+  });
+
+  // Calendar source badge selection (Babel Echo dedicated vs Google Calendar)
+  $$('[data-cal-mode]').forEach((btn) => {
+    btn.onclick = async () => {
+      const mode = btn.dataset.calMode === 'google' ? 'google' : 'babelEcho';
+      app.settings.calendarSource = mode;
+      app.openDropdown = null;
+      const cals = getAllCalendars();
+      if (mode === 'babelEcho') {
+        const ded = cals.find((c) => c.id === app.settings.dedicatedCalendarId) || cals.find((c) => c.isDedicated);
+        if (ded) {
+          app.settings.defaultTargetCalendarId = ded.id;
+          app.settings.selectedCalendarIds = [ded.id];
+        }
+        await saveSettings({ pushCloud: true });
+        showToast('Calendrier actif : Babel Echo ✓');
+      } else {
+        const gCals = cals.filter((c) => !c.isDedicated);
+        const pick =
+          gCals.find((c) => c.id === app.settings.googleCalendarId) ||
+          gCals.find((c) => c.primary) ||
+          gCals[0];
+        if (pick) {
+          app.settings.googleCalendarId = pick.id;
+          app.settings.defaultTargetCalendarId = pick.id;
+          app.settings.selectedCalendarIds = [pick.id];
+          showToast(`Calendrier Google actif : « ${pick.summary} » ✓`);
+        } else {
+          showToast('Mode Calendrier Google sélectionné');
+        }
+        await saveSettings({ pushCloud: true });
+      }
+      if (!app.settings.demoMode && getGoogleSession().connected) {
+        await syncAllWithGoogle();
+      } else {
+        renderApp();
+      }
+    };
+  });
+
+  // Directories enable/disable & [🥇 🥈 🥉] medal priority selector
+  $$('[data-toggle-dir]').forEach((card) => {
+    card.onclick = async () => {
+      const id = card.dataset.toggleDir;
+      const cur = getEnabledDirectories();
+      const nextVal = !cur[id];
+      app.settings.enabledDirectories = { ...cur, [id]: nextVal };
+      if (!Array.isArray(app.settings.sourcePriority)) {
+        app.settings.sourcePriority = ['app', 'google', 'phone'];
+      }
+      if (nextVal && !app.settings.sourcePriority.includes(id)) {
+        app.settings.sourcePriority.push(id);
+      }
+      await saveSettings({ pushCloud: true });
+      const def = DIRECTORY_DEFS.find((d) => d.id === id);
+      showToast(`${def ? t(def.nameKey) : id} ${nextVal ? 'activé ✓' : 'désactivé'}`);
+      renderApp();
+    };
+  });
+
+  $$('[data-set-dir-rank]').forEach((btn) => {
+    btn.onclick = async (e) => {
+      e.stopPropagation();
+      const id = btn.dataset.setDirRank;
+      const targetIdx = Number(btn.dataset.dirRank);
+      const enabled = getEnabledDirectories();
+      const active = getActiveDirectoryOrder().filter((x) => x !== id);
+      const clampedIdx = Math.max(0, Math.min(active.length, targetIdx));
+      active.splice(clampedIdx, 0, id);
+      const inactive = ['app', 'google', 'phone'].filter((x) => !enabled[x]);
+      app.settings.sourcePriority = [...active, ...inactive];
+      await saveSettings({ pushCloud: true });
+      const medals = ['🥇', '🥈', '🥉'];
+      const def = DIRECTORY_DEFS.find((d) => d.id === id);
+      showToast(`${medals[clampedIdx]} ${def ? t(def.nameKey) : id} placé en priorité n°${clampedIdx + 1} ✓`);
+      renderApp();
     };
   });
 
@@ -3821,15 +4091,17 @@ function bindActiveViewEvents() {
             backgroundColor: '#a855f7',
             accessRole: 'owner',
             writable: true,
-            isDedicated: name.toLowerCase() === APP_CONFIG.dedicatedCalendarName.toLowerCase()
+            isDedicated: false
           };
         }
         app.store.calendarsCache = [...(app.store.calendarsCache || []), createdCal];
+        app.settings.calendarSource = 'google';
+        app.settings.googleCalendarId = createdCal.id;
         app.settings.defaultTargetCalendarId = createdCal.id;
         app.settings.selectedCalendarIds = [createdCal.id];
         await saveSettings({ pushCloud: true });
         await saveStore();
-        showToast(`Calendrier « ${name} » créé et sélectionné ✓`);
+        showToast(`Calendrier Google « ${name} » créé et sélectionné ✓`);
         if (!app.settings.demoMode && getGoogleSession().connected) {
           await syncAllWithGoogle();
         } else {
@@ -4224,7 +4496,6 @@ function bindActiveViewEvents() {
     btnSaveDefaults.onclick = async () => {
       app.settings.signature = $('#inp-set-signature').value.trim();
       app.settings.defaultCountryCode = $('#inp-set-cc').value.trim() || '+33';
-      app.settings.sourcePriority = $('#sel-source-priority').value.split(',');
       await saveSettings({ pushCloud: true });
       await saveStore();
       showToast('Préférences enregistrées ✓');
@@ -4529,6 +4800,15 @@ async function init() {
     await kvSet(KV_STORE, savedStore);
   }
   app.store = { ...createEmptyStore(), ...savedStore };
+
+  // Infer calendarSource cleanly for existing installations upgrading from <= v1.3.1
+  if (savedSettings && !savedSettings.calendarSource && app.settings.defaultTargetCalendarId) {
+    const matchedCal = (app.store.calendarsCache || []).find((c) => c.id === app.settings.defaultTargetCalendarId);
+    if (matchedCal && !matchedCal.isDedicated) {
+      app.settings.calendarSource = 'google';
+      app.settings.googleCalendarId = matchedCal.id;
+    }
+  }
 
   const cachedBing = await kvGet(BING_CACHE_KEY, null);
   if (cachedBing?.url) app.bingImageUrl = cachedBing.url;

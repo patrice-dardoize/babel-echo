@@ -99,12 +99,15 @@ export const DEFAULT_SETTINGS = {
   defaultAddress: '',
   addressTags: DEFAULT_ADDRESS_TAGS.map((a) => ({ ...a })),
   defaultDurationMin: 60,
+  enabledDirectories: { app: true, google: true, phone: true },
   sourcePriority: ['app', 'google', 'phone'],
   googleClientId: APP_CONFIG.googleClientId,
   oneDriveClientId: '',
   storageProvider: 'googleDrive', // 'googleDrive' | 'oneDrive' | 'localOnly' (extensible via storageRegistry)
   autoCloudSave: true,
   driveSyncEnabled: true,
+  calendarSource: 'babelEcho', // 'babelEcho' | 'google'
+  googleCalendarId: null,
   dedicatedCalendarId: null,
   defaultTargetCalendarId: null,
   selectedCalendarIds: [],
