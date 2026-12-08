@@ -785,8 +785,6 @@ function renderShellChrome() {
   $('#brand-subtitle').textContent = t('appSubtitle');
   $('#lbl-nav-title').textContent = t('navTitle');
   $('#lbl-top-new-rdv').textContent = t('btnNewRdvShort');
-  $('#lbl-sidebar-lang').textContent = getLang().toUpperCase();
-  $('#lbl-sidebar-device').textContent = /Android/i.test(navigator.userAgent) ? 'Android PWA' : 'Windows / Web';
 
   // Liquid Glass Period Dropdown (Full button on Desktop, Duration Icon on Mobile)
   const horizonOpts = [
