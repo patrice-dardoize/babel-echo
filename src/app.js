@@ -127,11 +127,11 @@ const DIRECTORY_DEFS = [
 
 function getSettingsTopics() {
   return [
+    { id: 'google', icon: '☁️', label: t('settingsNavGoogle') },
     { id: 'appearance', icon: '🎨', label: t('settingsNavAppearance') },
     { id: 'calendar', icon: '📅', label: t('settingsNavCalendar') },
     { id: 'directories', icon: '👥', label: t('settingsNavDirectories') },
     { id: 'matching', icon: '🔗', label: t('settingsNavMatching') },
-    { id: 'google', icon: '☁️', label: t('settingsNavGoogle') },
     { id: 'storage', icon: '💾', label: t('settingsNavStorage') },
     { id: 'install', icon: '📲', label: t('settingsNavInstall') },
     { id: 'security', icon: '🛡', label: t('settingsNavSecurity') },
@@ -143,7 +143,7 @@ const app = {
   settings: { ...DEFAULT_SETTINGS },
   store: createEmptyStore(),
   nav: 'relances', // relances | agenda | contacts | templates | settings
-  settingsTab: 'appearance', // appearance | google | calendar | matching | storage | install | security | about
+  settingsTab: 'google', // google | appearance | calendar | directories | matching | storage | install | security | about
   openDropdown: null, // 'theme' | 'lang' | 'accent' | null
   bingImageUrl: null,
   filterStatus: 'all', // all | to_prepare | prepared | verify | sent
