@@ -1571,7 +1571,7 @@ function renderContactsView() {
       <div>
         <h2 style="margin:0;font-size:16px;">Répertoires unifiés</h2>
         <p style="margin:3px 0 0;font-size:12.5px;color:var(--text-muted);">
-          Priorité active : <strong>${escapeHtml(prioLabel)}</strong> · <button type="button" data-stab-inline="directories" style="background:none;border:none;padding:0;color:var(--accent-cyan);text-decoration:underline;cursor:pointer;font-size:12.5px;">Configurer</button>
+          Priorité active : <strong>${escapeHtml(prioLabel)}</strong> · <button type="button" data-stab-inline="directories" style="background:none;border:none;padding:0;color:var(--pill-active-text);text-decoration:underline;cursor:pointer;font-size:12.5px;">Configurer</button>
         </p>
       </div>
       <div class="toolbar-group">
@@ -2525,7 +2525,7 @@ function renderSettingsView() {
                   3. Appuyez sur le menu <strong>⋮ → Installer l'application</strong> (ou « Ajouter à l'écran d'accueil »).
                 </p>
               </div>
-              <div class="mono" style="font-size:12px;color:var(--accent-cyan);word-break:break-all;">${escapeHtml(appUrl)}</div>
+              <div class="mono" style="font-size:12px;color:var(--pill-active-text);word-break:break-all;">${escapeHtml(appUrl)}</div>
               <div class="btn-row">
                 <button id="btn-copy-app-url" type="button" class="glass-btn glass-btn-sm">📋 Copier le lien</button>
                 ${
