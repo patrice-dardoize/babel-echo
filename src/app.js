@@ -673,7 +673,7 @@ function renderSourcePill(source) {
 
 /* -------------------- Google Full Synchronization -------------------- */
 
-async function syncAllWithGoogle({ interactive = false } = {}) {
+async function syncAllWithGoogle({ interactive = false, onProgress = null } = {}) {
   if (app.syncing) return;
   const session = getGoogleSession();
   if (!session.connected && !interactive) {
@@ -683,10 +683,15 @@ async function syncAllWithGoogle({ interactive = false } = {}) {
     return;
   }
 
+  const report = (evt) => {
+    if (typeof onProgress === 'function') onProgress(evt);
+  };
+
   app.syncing = true;
   $('#sync-svg')?.classList.add('spin');
 
   try {
+    report({ index: 0, state: 'active', badge: interactive || !session.connected ? 'Connexion…' : 'Lecture…' });
     if (interactive || !session.connected) {
       await connectGoogle(app.settings.googleClientId || APP_CONFIG.googleClientId, {
         interactive: true,
@@ -706,19 +711,30 @@ async function syncAllWithGoogle({ interactive = false } = {}) {
 
     // 1. Pull & merge from active cloud provider (Google Drive or OneDrive)
     const cloudProvider = getActiveCloudProvider();
+    let pulledCloud = false;
     if (cloudProvider?.supportsAutoSave && cloudProvider.isConnected()) {
       try {
         const remote = await cloudProvider.read();
         if (remote) {
           const merged = mergeSyncedPayloads(buildDrivePayload(), remote);
           applyMergedCloudPayload(merged);
+          pulledCloud = true;
         }
       } catch (err) {
         console.warn(`${cloudProvider.name} read warning:`, err);
       }
     }
+    report({
+      index: 0,
+      state: 'done',
+      badge: pulledCloud ? 'Fusionné' : 'Prêt',
+      detail: pulledCloud
+        ? `Données fusionnées depuis ${cloudProvider.name} (${(app.store.templates || []).length} modèles, ${(app.store.appContacts || []).length} contacts Babel Echo)`
+        : `Session Google active (${getGoogleSession().email || 'connecté'})`
+    });
 
     // 2. Fetch Google Calendars & ensure dedicated "Babel Echo" calendar exists
+    report({ index: 1, state: 'active', badge: 'Agendas…' });
     let calendars = await listGoogleCalendars();
     let dedicated = calendars.find((c) => c.isDedicated && c.writable);
     if (!dedicated) {
@@ -799,23 +815,48 @@ async function syncAllWithGoogle({ interactive = false } = {}) {
         ...remainingLocal
       ];
     }
+    report({
+      index: 1,
+      state: 'done',
+      badge: uploadedLocalCount > 0 ? `${uploadedLocalCount} envoyé${uploadedLocalCount > 1 ? 's' : ''}` : 'Prêt',
+      detail: `Calendrier actif : « ${activeCal.summary} »${uploadedLocalCount > 0 ? ` · ${uploadedLocalCount} RDV local transféré` : ''}`
+    });
 
     // 3. Fetch upcoming events from the single active synced calendar (15 days)
+    report({ index: 2, state: 'active', badge: 'Chargement…' });
     app.store.googleEventsCache = await fetchUpcomingGoogleEvents([activeCal], { daysAhead: 16 });
+    const evCount = app.store.googleEventsCache.length;
+    report({
+      index: 2,
+      state: 'done',
+      badge: `${evCount} RDV`,
+      detail: `${evCount} rendez-vous à venir chargés depuis « ${activeCal.summary} »`
+    });
 
     // 4. Fetch Google Contacts
+    report({ index: 3, state: 'active', badge: 'Import…' });
     try {
       app.store.googleContactsCache = await fetchGoogleContacts(app.settings.defaultCountryCode);
     } catch (err) {
       console.warn('Google Contacts fetch warning:', err);
     }
+    const gCntCount = (app.store.googleContactsCache || []).length;
+    report({
+      index: 3,
+      state: 'done',
+      badge: `${gCntCount} contacts`,
+      detail: `${gCntCount} contacts Google actualisés (indicatif ${app.settings.defaultCountryCode || '+33'})`
+    });
 
     // 5. Push merged state back to active cloud provider
+    report({ index: 4, state: 'active', badge: 'Envoi…' });
+    let pushedCloud = false;
     if (cloudProvider?.supportsAutoSave && cloudProvider.isConnected() && app.settings.autoCloudSave !== false) {
       try {
         await cloudProvider.write(buildDrivePayload());
         app.cloudSaveState = 'saved';
         app.lastCloudSaveAt = Date.now();
+        pushedCloud = true;
       } catch (err) {
         app.cloudSaveState = 'error';
         console.warn(`${cloudProvider.name} write warning:`, err);
@@ -825,14 +866,24 @@ async function syncAllWithGoogle({ interactive = false } = {}) {
     app.lastSyncAt = Date.now();
     await saveSettings();
     await saveStore({ pushDrive: false });
+    report({
+      index: 4,
+      state: 'done',
+      badge: 'Synchronisé',
+      detail: pushedCloud
+        ? `État fusionné enregistré sur ${cloudProvider.name} et en local (IndexedDB)`
+        : 'État synchronisé et enregistré localement (IndexedDB)'
+    });
     showToast(
       uploadedLocalCount > 0
         ? `Synchronisé avec Google ✓ (${uploadedLocalCount} RDV local envoyé vers Google Calendar)`
         : 'Calendriers, contacts et relances synchronisés avec Google ✓'
     );
+    return { uploadedLocalCount, evCount, gCntCount };
   } catch (err) {
     console.error(err);
     showToast(`Erreur synchro Google : ${err.message}`);
+    if (typeof onProgress === 'function') throw err;
   } finally {
     app.syncing = false;
     $('#sync-svg')?.classList.remove('spin');
@@ -3070,6 +3121,236 @@ function openCloudTransferModal(mode) {
   if (primaryBtn) primaryBtn.onclick = runProcess;
 }
 
+function openSyncProgressModal({ interactive = false } = {}) {
+  const session = getGoogleSession();
+  const needsAuth = interactive || !session.connected || app.settings.demoMode;
+  const cloudProv = getActiveCloudProvider();
+  const cloudName = cloudProv?.supportsAutoSave ? cloudProv.name : 'Stockage local';
+  const activeCal = getAllCalendars().find((c) => c.id === app.settings.defaultTargetCalendarId);
+  const calName = activeCal?.summary || (app.settings.calendarSource === 'google' ? 'Calendrier Google' : 'Babel Echo');
+  const pendingLocalCount = (app.store.localEvents || []).filter((ev) => ev.source === 'local').length;
+  const accountLabel = session.email || session.knownEmail || 'Google';
+
+  const steps = [
+    {
+      icon: '☁️',
+      title: needsAuth ? `Connexion Google & fusion cloud (${cloudName})` : `Récupération & fusion cloud (${cloudName})`,
+      detail: needsAuth
+        ? `Authentification OAuth (${accountLabel}), puis lecture et fusion des modèles, contacts Babel Echo et paramètres`
+        : `Lecture et fusion des modèles SMS, contacts Babel Echo, tags d'adresse, statuts et paramètres partagés`
+    },
+    {
+      icon: '📅',
+      title: 'Agendas & envoi des rendez-vous locaux',
+      detail: pendingLocalCount > 0
+        ? `Vérification du calendrier « ${calName} » et envoi de ${pendingLocalCount} RDV local en attente`
+        : `Vérification de vos agendas Google et du calendrier actif « ${calName} »`
+    },
+    {
+      icon: '📆',
+      title: 'Rendez-vous Google Calendar (15 prochains jours)',
+      detail: `Actualisation des prochains rendez-vous depuis le calendrier « ${calName} »`
+    },
+    {
+      icon: '👥',
+      title: 'Répertoire Google Contacts',
+      detail: `Actualisation de vos contacts Google et normalisation des numéros (${app.settings.defaultCountryCode || '+33'})`
+    },
+    {
+      icon: '💾',
+      title: `Enregistrement final (${cloudName} & appareil)`,
+      detail: cloudProv?.supportsAutoSave && app.settings.autoCloudSave !== false
+        ? `Envoi de l'état fusionné vers ${cloudName} et sauvegarde hors-ligne dans IndexedDB`
+        : 'Enregistrement de l’état synchronisé localement dans IndexedDB'
+    }
+  ];
+
+  const dirLabel = cloudProv?.id === 'oneDrive'
+    ? '💻 Appareil  ⇄  ☁️ Google + OneDrive'
+    : '💻 Appareil  ⇄  ☁️ Google';
+
+  openModal(
+    `
+    <div class="modal-header" style="gap:10px;">
+      <div style="min-width:0;flex:1;">
+        <div class="cloud-modal-head-row">
+          <h3 class="modal-title" style="font-size:15px;">↻ Synchronisation complète</h3>
+          <span class="cloud-dir-pill">${dirLabel}</span>
+        </div>
+        <p class="cloud-modal-scope">Synchronise dans les deux sens : sauvegarde cloud, agendas &amp; rendez-vous Google Calendar, et Google Contacts.</p>
+      </div>
+      <button id="m-sync-close-x" type="button" class="glass-btn glass-btn-sm" title="Fermer">✕</button>
+    </div>
+
+    <div class="cloud-prog-wrap">
+      <div class="cloud-prog-head">
+        <span id="m-sync-phase" class="cloud-prog-phase">Prêt — vérifiez les étapes puis démarrez</span>
+        <span id="m-sync-pct" class="cloud-prog-pct mono">0 %</span>
+      </div>
+      <div id="m-sync-bar-wrap" class="cloud-prog-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div id="m-sync-bar" class="cloud-prog-fill"></div>
+      </div>
+    </div>
+
+    <div class="cloud-steps-list">
+      ${steps
+        .map(
+          (st, idx) => `
+        <div id="m-sync-step-${idx}" class="cloud-step-row" data-sync-step="${idx}" role="button" tabindex="0" aria-expanded="false" title="Cliquer pour afficher tout le détail">
+          <div class="cloud-step-main">
+            <span class="cloud-step-ico">${st.icon}</span>
+            <div class="cloud-step-copy">
+              <div class="cloud-step-title">${escapeHtml(st.title)}</div>
+              <div id="m-sync-det-${idx}" class="cloud-step-detail">${escapeHtml(st.detail)}</div>
+            </div>
+          </div>
+          <span id="m-sync-st-${idx}" class="cloud-step-status">⏳ En attente</span>
+        </div>`
+        )
+        .join('')}
+    </div>
+
+    <div class="cloud-modal-footer">
+      <div id="m-sync-footer-msg" class="cloud-footer-msg">Cliquez sur un cadre pour lire le détail, puis validez avec Démarrer.</div>
+      <div class="cloud-footer-actions">
+        <button id="m-sync-secondary-btn" type="button" class="glass-btn glass-btn-sm">Annuler</button>
+        <button id="m-sync-primary-btn" type="button" class="glass-btn glass-btn-primary glass-btn-sm">${needsAuth && !session.knownEmail ? '▶ Connecter et synchroniser' : '▶ Démarrer'}</button>
+      </div>
+    </div>
+  `,
+    { cloud: true }
+  );
+
+  const card = $('#modal-card');
+  const stepRows = Array.from(card.querySelectorAll('[data-sync-step]'));
+  const toggleStepRow = (targetRow) => {
+    const willExpand = !targetRow.classList.contains('is-expanded');
+    stepRows.forEach((r) => {
+      const active = willExpand && r === targetRow;
+      r.classList.toggle('is-expanded', active);
+      r.setAttribute('aria-expanded', String(active));
+    });
+  };
+  stepRows.forEach((row) => {
+    row.onclick = () => toggleStepRow(row);
+    row.onkeydown = (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleStepRow(row);
+      }
+    };
+  });
+
+  const closeX = $('#m-sync-close-x');
+  const secondaryBtn = $('#m-sync-secondary-btn');
+  const primaryBtn = $('#m-sync-primary-btn');
+  const bar = $('#m-sync-bar');
+  const barWrap = $('#m-sync-bar-wrap');
+  const pctEl = $('#m-sync-pct');
+  const phaseEl = $('#m-sync-phase');
+  const footerEl = $('#m-sync-footer-msg');
+
+  const setProgress = (pct, label) => {
+    if (bar) bar.style.width = `${pct}%`;
+    if (barWrap) barWrap.setAttribute('aria-valuenow', String(pct));
+    if (pctEl) pctEl.textContent = `${pct} %`;
+    if (phaseEl && label) phaseEl.textContent = label;
+  };
+
+  const setStepState = (idx, stateName, badgeHtml, detailText) => {
+    const row = $(`#m-sync-step-${idx}`);
+    const stEl = $(`#m-sync-st-${idx}`);
+    const detEl = $(`#m-sync-det-${idx}`);
+    if (row) {
+      row.classList.remove('is-pending', 'is-active', 'is-done', 'is-error');
+      if (stateName) row.classList.add(stateName);
+    }
+    if (stEl && badgeHtml !== undefined) stEl.innerHTML = badgeHtml;
+    if (detEl && detailText) detEl.textContent = detailText;
+  };
+
+  const finishButtons = ({ allowRetry = false, primaryLabel = '✓ Terminer' } = {}) => {
+    app.modalLocked = false;
+    if (closeX) {
+      closeX.disabled = false;
+      closeX.title = 'Fermer';
+      closeX.onclick = closeModal;
+    }
+    if (secondaryBtn) {
+      if (allowRetry) {
+        secondaryBtn.disabled = false;
+        secondaryBtn.textContent = '↻ Réessayer';
+        secondaryBtn.classList.remove('is-invisible');
+        secondaryBtn.onclick = runSync;
+      } else {
+        secondaryBtn.disabled = true;
+        secondaryBtn.classList.add('is-invisible');
+        secondaryBtn.onclick = null;
+      }
+    }
+    if (primaryBtn) {
+      primaryBtn.disabled = false;
+      primaryBtn.className = 'glass-btn glass-btn-primary glass-btn-sm';
+      primaryBtn.textContent = primaryLabel;
+      primaryBtn.onclick = closeModal;
+    }
+  };
+
+  const runSync = async () => {
+    app.modalLocked = true;
+    stepRows.forEach((_, idx) => setStepState(idx, 'is-pending', '⏳ En attente'));
+    setProgress(0, 'Initialisation…');
+    if (footerEl) footerEl.textContent = 'Synchronisation en cours, veuillez patienter…';
+    if (closeX) {
+      closeX.disabled = true;
+      closeX.title = "Disponible à la fin de l'opération";
+    }
+    if (secondaryBtn) {
+      secondaryBtn.disabled = true;
+      secondaryBtn.classList.add('is-invisible');
+    }
+    if (primaryBtn) {
+      primaryBtn.disabled = true;
+      primaryBtn.className = 'glass-btn glass-btn-sm';
+      primaryBtn.textContent = 'En cours…';
+      primaryBtn.onclick = null;
+    }
+
+    let lastActiveIdx = 0;
+    try {
+      await syncAllWithGoogle({
+        interactive: needsAuth,
+        onProgress: ({ index, state: st, badge, detail }) => {
+          lastActiveIdx = index;
+          if (st === 'active') {
+            setStepState(index, 'is-active', `<span class="cloud-step-spinner" aria-hidden="true"></span> ${escapeHtml(badge || 'En cours…')}`, detail);
+            const pct = Math.round(((index + 0.5) / steps.length) * 100);
+            setProgress(pct, `Étape ${index + 1} / ${steps.length} — ${steps[index].title}`);
+          } else if (st === 'done') {
+            setStepState(index, 'is-done', `✓ ${escapeHtml(badge || 'Terminé')}`, detail);
+            const pct = Math.round(((index + 1) / steps.length) * 100);
+            setProgress(pct, index === steps.length - 1 ? '✓ Synchronisation terminée' : `Étape ${index + 1} / ${steps.length} terminée`);
+          }
+        }
+      });
+
+      const nowTime = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      setProgress(100, '✓ Synchronisation complète terminée');
+      if (footerEl) footerEl.textContent = `Synchronisation terminée avec succès à ${nowTime} ✓`;
+      finishButtons({ allowRetry: false, primaryLabel: '✓ Terminer' });
+    } catch (err) {
+      setStepState(lastActiveIdx, 'is-error', '⚠ Échec');
+      if (phaseEl) phaseEl.textContent = 'Échec de la synchronisation';
+      if (footerEl) footerEl.textContent = `Erreur : ${err?.message || 'Opération interrompue'}`;
+      finishButtons({ allowRetry: true, primaryLabel: 'Fermer' });
+    }
+  };
+
+  if (closeX) closeX.onclick = closeModal;
+  if (secondaryBtn) secondaryBtn.onclick = closeModal;
+  if (primaryBtn) primaryBtn.onclick = runSync;
+}
+
 function openSmsCustomizeModal(eventKey) {
   const item = getEnrichedEvents({ respectHorizon: false }).find((x) => x.event.key === eventKey);
   if (!item || !item.contact) return;
@@ -5081,7 +5362,8 @@ function bindActiveViewEvents() {
         app.settings.googleClientId = cid;
         await saveSettings();
       }
-      await syncAllWithGoogle({ interactive: true });
+      const needsAuth = !getGoogleSession().connected || app.settings.demoMode;
+      openSyncProgressModal({ interactive: needsAuth });
     };
   }
 
@@ -5542,7 +5824,7 @@ function bindGlobalEvents() {
 
   $('#btn-google-avatar').onclick = () => {
     const needsReconnect = !getGoogleSession().connected || app.settings.demoMode;
-    syncAllWithGoogle({ interactive: needsReconnect });
+    openSyncProgressModal({ interactive: needsReconnect });
   };
 
   document.addEventListener('click', () => {
