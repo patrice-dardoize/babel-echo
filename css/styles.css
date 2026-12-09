@@ -648,7 +648,8 @@ a { color: inherit; text-decoration: none; }
   align-items: center;
   justify-content: center;
 }
-.nav-collapse-btn:hover { background: var(--glass-bg-hover); }
+.nav-collapse-btn:hover { background: var(--glass-bg-hover); border-color: var(--accent-border); }
+:root[data-theme="light"] .nav-collapse-btn:hover { border-color: var(--accent-border-light); }
 
 .nav-items { display: flex; flex-direction: column; gap: 4px; }
 .nav-item {
@@ -667,7 +668,8 @@ a { color: inherit; text-decoration: none; }
   text-align: left;
   transition: all 0.15s ease;
 }
-.nav-item:hover { background: var(--glass-bg-hover); color: var(--text-main); }
+.nav-item:hover { background: var(--glass-bg-hover); border-color: var(--accent-border); color: var(--text-main); }
+:root[data-theme="light"] .nav-item:hover { border-color: var(--accent-border-light); }
 .nav-item.active,
 .nav-item.active:hover {
   background: var(--pill-active-bg);
@@ -920,15 +922,24 @@ a { color: inherit; text-decoration: none; }
 :root[data-theme="light"] .view-switcher { background: rgba(15, 23, 42, 0.06); }
 .view-btn {
   padding: 5px 9px;
-  border: none;
+  border: 1px solid transparent;
   border-radius: 9px;
   background: transparent;
   font-size: 12px;
   cursor: pointer;
   color: var(--text-muted);
+  transition: all 0.14s ease;
 }
-.view-btn.active {
+.view-btn:hover {
+  background: var(--glass-bg-hover);
+  border-color: var(--accent-border);
+  color: var(--text-main);
+}
+:root[data-theme="light"] .view-btn:hover { border-color: var(--accent-border-light); }
+.view-btn.active,
+.view-btn.active:hover {
   background: var(--pill-active-bg);
+  border-color: var(--pill-active-border);
   color: var(--pill-active-text);
   font-weight: 600;
 }
@@ -1699,16 +1710,23 @@ a { color: inherit; text-decoration: none; }
   justify-content: space-between;
   padding: 8px 10px;
   border-radius: 9px;
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   color: inherit;
   font-size: 13px;
   text-align: left;
   cursor: pointer;
+  transition: all 0.14s ease;
 }
-.glass-dd-item:hover { background: rgba(255, 255, 255, 0.12); }
-:root[data-theme="light"] .glass-dd-item:hover { background: rgba(15, 23, 42, 0.08); }
-.glass-dd-item.active { background: var(--pill-active-bg); color: var(--pill-active-text); font-weight: 600; }
+.glass-dd-item:hover { background: rgba(255, 255, 255, 0.12); border-color: var(--accent-border); }
+:root[data-theme="light"] .glass-dd-item:hover { background: rgba(15, 23, 42, 0.06); border-color: var(--accent-border-light); }
+.glass-dd-item.active,
+.glass-dd-item.active:hover {
+  background: var(--pill-active-bg);
+  border-color: var(--pill-active-border);
+  color: var(--pill-active-text);
+  font-weight: 600;
+}
 
 /* Babel Hub Appearance Screen (2-column layout, tiles, accent swatches, zoom, framed wallpaper gallery) */
 .gen-layout-grid {
@@ -1878,8 +1896,9 @@ a { color: inherit; text-decoration: none; }
   color: inherit;
   transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
 }
-.wp-card:hover { transform: translateY(-1px); border-color: var(--glass-border-strong); }
+.wp-card:hover { transform: translateY(-1px); border-color: var(--accent-border); }
 :root[data-theme="light"] .wp-card { border-color: rgba(15, 23, 42, 0.14); }
+:root[data-theme="light"] .wp-card:hover { border-color: var(--accent-border-light); }
 .wp-card-thumb {
   position: relative;
   width: 100%;
@@ -2063,6 +2082,56 @@ a { color: inherit; text-decoration: none; }
   background: var(--glass-bg-hover);
   border-color: var(--accent-border-light);
   color: #0f172a;
+}
+
+/* Unified Accent Hover Contour across Modern & Classic, Dark & Light */
+.nav-item:hover,
+.nav-collapse-btn:hover,
+.mob-menu-trigger:hover,
+.appearance-tile-btn:hover,
+.zoom-step-btn:hover,
+.zoom-reset-btn:hover,
+.wp-card:hover,
+.glass-dd-btn:hover,
+.glass-dd-item:hover,
+.kpi-filter-card:hover,
+.provider-card:hover,
+.dir-badge-card:hover,
+.tpl-list-item:hover,
+.tag-chip:hover,
+.status-pill:hover,
+.cal-toggle-row:hover,
+.pin-key:hover,
+:root[data-ui-style="classic"] .zoom-step-btn:hover,
+:root[data-ui-style="classic"] .zoom-reset-btn:hover,
+:root[data-ui-style="classic"] .glass-dd-btn:hover,
+:root[data-ui-style="classic"] .kpi-filter-card:hover,
+:root[data-ui-style="classic"] .mob-menu-trigger:hover {
+  border-color: var(--accent-border);
+}
+:root[data-theme="light"] .nav-item:hover,
+:root[data-theme="light"] .nav-collapse-btn:hover,
+:root[data-theme="light"] .mob-menu-trigger:hover,
+:root[data-theme="light"] .appearance-tile-btn:hover,
+:root[data-theme="light"] .zoom-step-btn:hover,
+:root[data-theme="light"] .zoom-reset-btn:hover,
+:root[data-theme="light"] .wp-card:hover,
+:root[data-theme="light"] .glass-dd-btn:hover,
+:root[data-theme="light"] .glass-dd-item:hover,
+:root[data-theme="light"] .kpi-filter-card:hover,
+:root[data-theme="light"] .provider-card:hover,
+:root[data-theme="light"] .dir-badge-card:hover,
+:root[data-theme="light"] .tpl-list-item:hover,
+:root[data-theme="light"] .tag-chip:hover,
+:root[data-theme="light"] .status-pill:hover,
+:root[data-theme="light"] .cal-toggle-row:hover,
+:root[data-theme="light"] .pin-key:hover,
+:root[data-ui-style="classic"][data-theme="light"] .zoom-step-btn:hover,
+:root[data-ui-style="classic"][data-theme="light"] .zoom-reset-btn:hover,
+:root[data-ui-style="classic"][data-theme="light"] .glass-dd-btn:hover,
+:root[data-ui-style="classic"][data-theme="light"] .kpi-filter-card:hover,
+:root[data-ui-style="classic"][data-theme="light"] .mob-menu-trigger:hover {
+  border-color: var(--accent-border-light);
 }
 
 /* Info Rows (Version & Appareil) */
