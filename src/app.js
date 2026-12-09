@@ -438,6 +438,9 @@ function applyThemeAndAppearance() {
     if (!el) return;
     ALL_WALLPAPER_CLASSES.forEach((cls) => el.classList.remove(cls));
     el.style.backgroundImage = '';
+    el.style.backgroundSize = '';
+    el.style.backgroundPosition = '';
+    el.style.backgroundRepeat = '';
   });
 
   const wp = app.settings.wallpaper || 'wp-aurora';
@@ -448,20 +451,28 @@ function applyThemeAndAppearance() {
     else delete topbar.dataset.topbarTone;
   }
 
+  const applyCoverImage = (el, url) => {
+    if (!el || !url) return;
+    el.style.backgroundImage = `url("${url}")`;
+    el.style.backgroundSize = 'cover';
+    el.style.backgroundPosition = 'center';
+    el.style.backgroundRepeat = 'no-repeat';
+  };
+
   const target = isClassic ? topbar : backdrop;
   if (target) {
     if (app.settings.customWallpaper) {
-      target.style.backgroundImage = `url("${app.settings.customWallpaper}")`;
+      applyCoverImage(target, app.settings.customWallpaper);
     } else if (wp === 'wp-bing') {
       target.classList.add('wp-bing');
-      if (app.bingImageUrl) target.style.backgroundImage = `url("${app.bingImageUrl}")`;
+      if (app.bingImageUrl) applyCoverImage(target, app.bingImageUrl);
       fetchBingDailyImage().then((url) => {
         if (url && !app.settings.customWallpaper && app.settings.wallpaper === 'wp-bing') {
           const dest = app.settings.uiStyle === 'classic' ? $('#app-topbar') : $('#app-backdrop');
-          if (dest) dest.style.backgroundImage = `url("${url}")`;
+          applyCoverImage(dest, url);
         }
         const bingThumb = document.querySelector('.wp-card[data-wp="wp-bing"] .wp-card-thumb');
-        if (url && bingThumb) bingThumb.style.backgroundImage = `url("${url}")`;
+        applyCoverImage(bingThumb, url);
       });
     } else {
       target.classList.add(wp);
