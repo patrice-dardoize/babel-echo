@@ -2460,7 +2460,8 @@ function renderSettingsView() {
 
           ${
             activeProv.supportsAutoSave
-              ? `
+              ? activeConnected
+                ? `
               <label class="field-row" style="cursor:pointer;padding-top:8px;border-top:1px solid var(--glass-border);">
                 <span>
                   <strong>Enregistrement automatique sur ${escapeHtml(activeProv.name)}</strong><br>
@@ -2470,16 +2471,19 @@ function renderSettingsView() {
               </label>
 
               <div class="btn-row">
-                <button id="btn-cloud-connect" type="button" class="glass-btn glass-btn-primary">
-                  ${activeConnected ? `↻ Synchroniser ${escapeHtml(activeProv.name)}` : `Connecter ${escapeHtml(activeProv.name)}`}
-                </button>
-                <button id="btn-cloud-save-now" type="button" class="glass-btn" ${!activeConnected ? 'disabled' : ''}>☁️ Sauvegarder maintenant</button>
-                <button id="btn-cloud-restore-now" type="button" class="glass-btn" ${!activeConnected ? 'disabled' : ''}>⬇ Restaurer depuis le Drive</button>
+                <button id="btn-cloud-save-now" type="button" class="glass-btn glass-btn-primary">☁️ Sauvegarder maintenant</button>
+                <button id="btn-cloud-restore-now" type="button" class="glass-btn">⬇ Restaurer depuis le Drive</button>
                 ${
-                  activeConnected
+                  activeProv.id === 'oneDrive'
                     ? `<button id="btn-cloud-disconnect" type="button" class="glass-btn glass-btn-danger">Déconnecter</button>`
                     : ''
                 }
+              </div>`
+                : `
+              <div class="btn-row" style="padding-top:8px;border-top:1px solid var(--glass-border);">
+                <button id="btn-cloud-connect" type="button" class="glass-btn glass-btn-primary">
+                  Connecter ${escapeHtml(activeProv.name)}
+                </button>
               </div>`
               : ''
           }
