@@ -128,11 +128,11 @@ const DIRECTORY_DEFS = [
 function getSettingsTopics() {
   return [
     { id: 'google', icon: '☁️', label: t('settingsNavGoogle') },
-    { id: 'appearance', icon: '🎨', label: t('settingsNavAppearance') },
+    { id: 'storage', icon: '💾', label: t('settingsNavStorage') },
     { id: 'calendar', icon: '📅', label: t('settingsNavCalendar') },
     { id: 'directories', icon: '👥', label: t('settingsNavDirectories') },
     { id: 'matching', icon: '🔗', label: t('settingsNavMatching') },
-    { id: 'storage', icon: '💾', label: t('settingsNavStorage') },
+    { id: 'appearance', icon: '🎨', label: t('settingsNavAppearance') },
     { id: 'install', icon: '📲', label: t('settingsNavInstall') },
     { id: 'security', icon: '🛡', label: t('settingsNavSecurity') },
     { id: 'about', icon: 'ℹ', label: t('settingsNavAbout') }
