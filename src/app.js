@@ -1656,6 +1656,99 @@ function renderContactsView() {
   `;
 }
 
+/* -------------------- Atomic Tag Token Editor Helpers (Modèles & Tags) -------------------- */
+
+let activeMentionMenuEl = null;
+let activeMentionState = null;
+let activeTplSelHandler = null;
+
+function closeTagMentionMenu() {
+  if (activeMentionMenuEl) {
+    activeMentionMenuEl.remove();
+    activeMentionMenuEl = null;
+  }
+  activeMentionState = null;
+}
+
+const SHORT_TAG_LABELS_FR = {
+  '{{jour}}': 'Jour',
+  '{{date}}': 'Date',
+  '{{heure}}': 'Heure',
+  '{{heure_fin}}': 'Heure fin',
+  '{{motif}}': 'Motif'
+};
+
+function getTagDisplayMeta(tagKey) {
+  const lang = getLang();
+  const all = getAllDynamicTags(app.settings, lang);
+  const found = all.find((t) => t.key === tagKey);
+  if (found) {
+    if (found.isAddress) {
+      const lbl = lang === 'en' ? found.labelEn : found.labelFr;
+      return { label: `📍 ${lbl}`, isAddress: true };
+    }
+    const baseLbl = lang === 'en' ? found.labelEn : SHORT_TAG_LABELS_FR[found.key] || found.labelFr;
+    return { label: baseLbl, isAddress: false };
+  }
+  const cleanName = String(tagKey || '').replace(/^\{\{|\}\}$/g, '');
+  return { label: cleanName || tagKey, isAddress: false };
+}
+
+function createTagTokenElement(tagKey) {
+  const meta = getTagDisplayMeta(tagKey);
+  const span = document.createElement('span');
+  span.className = `tpl-tag-token${meta.isAddress ? ' is-addr' : ''}`;
+  span.setAttribute('contenteditable', 'false');
+  span.dataset.tag = tagKey;
+  span.title = tagKey;
+  span.textContent = meta.label;
+  return span;
+}
+
+function templateTextToFragment(text) {
+  const frag = document.createDocumentFragment();
+  const str = String(text || '');
+  const regex = /(\{\{[a-z0-9_]+\}\})/gi;
+  let lastIdx = 0;
+  let m;
+  while ((m = regex.exec(str)) !== null) {
+    if (m.index > lastIdx) {
+      frag.appendChild(document.createTextNode(str.slice(lastIdx, m.index)));
+    }
+    frag.appendChild(createTagTokenElement(m[1]));
+    lastIdx = regex.lastIndex;
+  }
+  if (lastIdx < str.length) {
+    frag.appendChild(document.createTextNode(str.slice(lastIdx)));
+  }
+  return frag;
+}
+
+function serializeNodesToTemplateText(node) {
+  if (!node) return '';
+  if (node.nodeType === Node.TEXT_NODE) {
+    return (node.nodeValue || '').replace(/\u200B/g, '');
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) {
+    return '';
+  }
+  if (node.nodeType === Node.ELEMENT_NODE) {
+    if (node.classList?.contains('tpl-tag-token')) {
+      return node.dataset.tag || '';
+    }
+    if (node.tagName === 'BR') return '\n';
+  }
+  let out = '';
+  const children = Array.from(node.childNodes);
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    const isBlock = child.nodeType === Node.ELEMENT_NODE && (child.tagName === 'DIV' || child.tagName === 'P');
+    if (isBlock && i > 0 && !out.endsWith('\n')) out += '\n';
+    out += serializeNodesToTemplateText(child);
+  }
+  return out;
+}
+
 /* -------------------- View 4: Modèles & Tags Dynamiques -------------------- */
 
 function renderTemplatesView() {
@@ -1728,30 +1821,31 @@ function renderTemplatesView() {
 
         <div class="field-col">
           <span style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-            <span>Cliquer sur un tag dynamique pour l'insérer :</span>
+            <span>Cliquer sur un tag ou taper <strong class="mono">@</strong> dans le message pour l’insérer en pastille :</span>
             <button type="button" class="glass-btn glass-btn-sm" id="btn-jump-address-tags">📍 Gérer les tags d'adresse</button>
           </span>
           <div class="tags-bar">
             ${getAllDynamicTags(app.settings, getLang())
-              .map(
-                (tag) => `
-              <button type="button" class="tag-chip mono ${tag.isAddress ? 'tag-chip-addr' : ''}" data-insert-tag="${escapeHtml(tag.key)}" title="${escapeHtml(getLang() === 'en' ? tag.labelEn : tag.labelFr)}">
-                ${tag.isAddress ? '📍 ' : ''}+ ${escapeHtml(tag.key)}
-              </button>`
-              )
+              .map((tag) => {
+                const meta = getTagDisplayMeta(tag.key);
+                return `
+              <button type="button" class="tag-chip ${tag.isAddress ? 'tag-chip-addr' : ''}" data-insert-tag="${escapeHtml(tag.key)}" title="${escapeHtml(tag.key)}">
+                + ${escapeHtml(meta.label)}
+              </button>`;
+              })
               .join('')}
           </div>
         </div>
 
-        <label class="field-col">
+        <div class="field-col">
           <span style="display:flex;justify-content:space-between;align-items:center;">
             <span>Corps du message</span>
             <span id="lbl-tpl-stats" class="mono" style="font-size:12px;color:var(--text-muted);">
               ${smsStats.length} car. · ${smsStats.segments} SMS${smsStats.isUnicode ? ' (Unicode)' : ''}
             </span>
           </span>
-          <textarea id="inp-tpl-body" rows="5" class="glass-input" style="resize:vertical;line-height:1.5;">${escapeHtml(active.body)}</textarea>
-        </label>
+          <div id="inp-tpl-body" class="glass-input tpl-rich-editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Rédigez votre modèle de SMS…"></div>
+        </div>
 
         <div class="field-col">
           <span style="color:var(--text-dim);">Aperçu en direct (${escapeHtml(getContactDisplayName(sampleContact))}) :</span>
@@ -3911,8 +4005,15 @@ function bindActiveViewEvents() {
     };
   }
 
-  const tplBodyTa = $('#inp-tpl-body');
-  if (tplBodyTa) {
+  const tplBodyEl = $('#inp-tpl-body');
+  if (tplBodyEl) {
+    const activeTpl =
+      (app.store.templates || DEFAULT_TEMPLATES).find((x) => x.id === app.activeTemplateId) ||
+      (app.store.templates || DEFAULT_TEMPLATES)[0];
+
+    tplBodyEl.innerHTML = '';
+    tplBodyEl.appendChild(templateTextToFragment(activeTpl?.body || ''));
+
     const sampleEv = getEnrichedEvents({ respectHorizon: false })[0]?.event || {
       title: 'Bilan suivi — Sophie Laurent',
       motif: 'bilan de suivi',
@@ -3927,30 +4028,416 @@ function bindActiveViewEvents() {
       fullName: 'Sophie Laurent'
     };
 
+    let savedRange = null;
+
+    const getAllMentionCandidates = () => {
+      const lang = getLang();
+      const addrByTag = new Map(getNormalizedAddressTags(app.settings).map((a) => [`{{${a.tag}}}`, a]));
+      return getAllDynamicTags(app.settings, lang).map((tag) => {
+        const meta = getTagDisplayMeta(tag.key);
+        const addrObj = addrByTag.get(tag.key);
+        const hint = addrObj?.value || tag.key;
+        const searchStr = normalizeText(
+          `${meta.label} ${tag.labelFr} ${tag.labelEn} ${tag.key} ${addrObj?.value || ''} ${tag.isAddress ? 'adresse location' : ''}`
+        );
+        return {
+          key: tag.key,
+          label: meta.label,
+          hint,
+          isAddress: Boolean(tag.isAddress),
+          search: searchStr
+        };
+      });
+    };
+
+    const saveSelection = () => {
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0 && tplBodyEl.contains(sel.anchorNode)) {
+        savedRange = sel.getRangeAt(0).cloneRange();
+      }
+    };
+
+    const syncSelectedTokens = () => {
+      const sel = window.getSelection();
+      const hasRange = sel && sel.rangeCount > 0 && !sel.isCollapsed && tplBodyEl.contains(sel.anchorNode);
+      const range = hasRange ? sel.getRangeAt(0) : null;
+      tplBodyEl.querySelectorAll('.tpl-tag-token').forEach((tok) => {
+        tok.classList.toggle('is-selected', Boolean(range && range.intersectsNode(tok)));
+      });
+    };
+
     const refreshTplPreview = () => {
-      const plain = renderTemplateText(tplBodyTa.value, sampleEv, sampleCnt, app.settings, {
+      const rawBody = serializeNodesToTemplateText(tplBodyEl);
+      const plain = renderTemplateText(rawBody, sampleEv, sampleCnt, app.settings, {
         highlight: false,
         lang: getLang()
       });
-      const html = renderTemplateText(tplBodyTa.value, sampleEv, sampleCnt, app.settings, {
+      const html = renderTemplateText(rawBody, sampleEv, sampleCnt, app.settings, {
         highlight: true,
         lang: getLang()
       });
       const stats = analyzeSmsLength(plain);
-      $('#tpl-live-preview').innerHTML = html;
-      $('#lbl-tpl-stats').textContent = `${stats.length} car. · ${stats.segments} SMS${stats.isUnicode ? ' (Unicode)' : ''}`;
+      const prevEl = $('#tpl-live-preview');
+      if (prevEl) prevEl.innerHTML = html;
+      const statsEl = $('#lbl-tpl-stats');
+      if (statsEl) {
+        statsEl.textContent = `${stats.length} car. · ${stats.segments} SMS${stats.isUnicode ? ' (Unicode)' : ''}`;
+      }
     };
 
-    tplBodyTa.oninput = refreshTplPreview;
+    const applyMentionChoice = (item) => {
+      if (!activeMentionState || !item) return;
+      const { textNode, startOffset, endOffset } = activeMentionState;
+      closeTagMentionMenu();
+      if (!tplBodyEl.contains(textNode)) return;
+
+      tplBodyEl.focus();
+      const range = document.createRange();
+      range.setStart(textNode, startOffset);
+      range.setEnd(textNode, Math.min(endOffset, textNode.nodeValue.length));
+      range.deleteContents();
+
+      const tok = createTagTokenElement(item.key);
+      const spaceNode = document.createTextNode(' ');
+      range.insertNode(spaceNode);
+      range.insertNode(tok);
+
+      const after = document.createRange();
+      after.setStartAfter(spaceNode);
+      after.collapse(true);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(after);
+
+      saveSelection();
+      syncSelectedTokens();
+      refreshTplPreview();
+    };
+
+    const renderMentionMenu = () => {
+      if (activeMentionMenuEl) {
+        activeMentionMenuEl.remove();
+        activeMentionMenuEl = null;
+      }
+      if (!activeMentionState || !activeMentionState.items.length) return;
+
+      const menu = document.createElement('div');
+      menu.className = 'tpl-mention-menu';
+      menu.setAttribute('role', 'listbox');
+      menu.innerHTML = activeMentionState.items
+        .map(
+          (item, idx) => `
+        <button type="button" class="tpl-mention-item ${idx === activeMentionState.activeIdx ? 'active' : ''}" data-midx="${idx}" role="option">
+          <span style="font-weight:600;${item.isAddress ? 'color:var(--accent-emerald);' : ''}">${escapeHtml(item.label)}</span>
+          <span class="tpl-mention-hint mono">${escapeHtml(item.hint)}</span>
+        </button>`
+        )
+        .join('');
+
+      menu.addEventListener('pointerdown', (e) => {
+        const btn = e.target.closest('[data-midx]');
+        if (!btn) return;
+        e.preventDefault();
+        const idx = Number(btn.dataset.midx);
+        if (activeMentionState?.items[idx]) applyMentionChoice(activeMentionState.items[idx]);
+      });
+
+      document.body.appendChild(menu);
+      activeMentionMenuEl = menu;
+
+      const caretRange = document.createRange();
+      caretRange.setStart(activeMentionState.textNode, activeMentionState.startOffset);
+      caretRange.setEnd(
+        activeMentionState.textNode,
+        Math.min(activeMentionState.endOffset, activeMentionState.textNode.nodeValue.length)
+      );
+      const rect = caretRange.getBoundingClientRect();
+      const anchor = rect.width || rect.height ? rect : tplBodyEl.getBoundingClientRect();
+      const menuW = Math.min(300, window.innerWidth - 24);
+      const left = Math.max(12, Math.min(anchor.left, window.innerWidth - menuW - 12));
+      const spaceBelow = window.innerHeight - anchor.bottom - 12;
+      const showAbove = spaceBelow < 160 && anchor.top > 180;
+      menu.style.left = `${left}px`;
+      if (showAbove) {
+        menu.style.bottom = `${window.innerHeight - anchor.top + 6}px`;
+        menu.style.top = 'auto';
+      } else {
+        menu.style.top = `${anchor.bottom + 6}px`;
+        menu.style.bottom = 'auto';
+      }
+    };
+
+    const updateMentionFromCaret = () => {
+      const sel = window.getSelection();
+      if (!sel || !sel.rangeCount || !sel.isCollapsed || !tplBodyEl.contains(sel.anchorNode)) {
+        closeTagMentionMenu();
+        return;
+      }
+      if (sel.anchorNode.nodeType !== Node.TEXT_NODE) {
+        closeTagMentionMenu();
+        return;
+      }
+      const textNode = sel.anchorNode;
+      const offset = sel.anchorOffset;
+      const before = (textNode.nodeValue || '').slice(0, offset);
+      const match = before.match(/(^|[\s(\['"\u00AB])@([a-zA-Z\u00C0-\u024F0-9_]*)$/);
+      if (!match) {
+        closeTagMentionMenu();
+        return;
+      }
+      const query = normalizeText(match[2] || '');
+      const startOffset = offset - match[2].length - 1;
+      const all = getAllMentionCandidates();
+      const items = query ? all.filter((c) => c.search.includes(query)) : all;
+      if (!items.length) {
+        closeTagMentionMenu();
+        return;
+      }
+      const prevKey = activeMentionState?.items[activeMentionState.activeIdx]?.key;
+      const keptIdx = prevKey ? items.findIndex((x) => x.key === prevKey) : 0;
+      activeMentionState = {
+        textNode,
+        startOffset,
+        endOffset: offset,
+        items,
+        activeIdx: keptIdx >= 0 ? keptIdx : 0
+      };
+      renderMentionMenu();
+    };
+
+    const findAdjacentToken = (direction) => {
+      const sel = window.getSelection();
+      if (!sel || !sel.rangeCount || !sel.isCollapsed) return null;
+      const { startContainer, startOffset } = sel.getRangeAt(0);
+      const isEmptyText = (n) => n && n.nodeType === Node.TEXT_NODE && n.nodeValue.replace(/\u200B/g, '') === '';
+      const stepSibling = (n, dir) => {
+        let cur = dir < 0 ? n.previousSibling : n.nextSibling;
+        while (cur && isEmptyText(cur)) cur = dir < 0 ? cur.previousSibling : cur.nextSibling;
+        return cur;
+      };
+
+      if (startContainer === tplBodyEl || startContainer.nodeType === Node.ELEMENT_NODE) {
+        const idx = direction < 0 ? startOffset - 1 : startOffset;
+        let cand = startContainer.childNodes[idx];
+        while (cand && isEmptyText(cand)) {
+          cand = direction < 0 ? cand.previousSibling : cand.nextSibling;
+        }
+        return cand?.classList?.contains('tpl-tag-token') ? cand : null;
+      }
+      if (startContainer.nodeType === Node.TEXT_NODE) {
+        if (direction < 0 && startOffset === 0) {
+          const prev = stepSibling(startContainer, -1);
+          return prev?.classList?.contains('tpl-tag-token') ? prev : null;
+        }
+        if (direction > 0 && startOffset === startContainer.nodeValue.length) {
+          const next = stepSibling(startContainer, 1);
+          return next?.classList?.contains('tpl-tag-token') ? next : null;
+        }
+      }
+      return null;
+    };
+
+    const deleteAtomicIfAdjacent = (direction, e) => {
+      const sel = window.getSelection();
+      if (!sel || !sel.rangeCount || !sel.isCollapsed) return false;
+      const tok = findAdjacentToken(direction);
+      if (!tok) return false;
+      e.preventDefault();
+      const parent = tok.parentNode;
+      const idx = Array.from(parent.childNodes).indexOf(tok);
+      tok.remove();
+      const r = document.createRange();
+      r.setStart(parent, Math.min(idx, parent.childNodes.length));
+      r.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(r);
+      saveSelection();
+      syncSelectedTokens();
+      refreshTplPreview();
+      updateMentionFromCaret();
+      return true;
+    };
+
+    tplBodyEl.addEventListener('click', (e) => {
+      const tok = e.target.closest('.tpl-tag-token');
+      if (tok && tplBodyEl.contains(tok)) {
+        e.preventDefault();
+        tplBodyEl.focus();
+        const range = document.createRange();
+        range.selectNode(tok);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        saveSelection();
+        syncSelectedTokens();
+        closeTagMentionMenu();
+      }
+    });
+
+    tplBodyEl.addEventListener('beforeinput', (e) => {
+      if (e.inputType === 'deleteContentBackward') deleteAtomicIfAdjacent(-1, e);
+      else if (e.inputType === 'deleteContentForward') deleteAtomicIfAdjacent(1, e);
+    });
+
+    tplBodyEl.addEventListener('keydown', (e) => {
+      if (activeMentionState && activeMentionState.items.length) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          activeMentionState.activeIdx = (activeMentionState.activeIdx + 1) % activeMentionState.items.length;
+          renderMentionMenu();
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          activeMentionState.activeIdx =
+            (activeMentionState.activeIdx - 1 + activeMentionState.items.length) % activeMentionState.items.length;
+          renderMentionMenu();
+          return;
+        }
+        if (e.key === 'Enter' || e.key === 'Tab') {
+          e.preventDefault();
+          applyMentionChoice(activeMentionState.items[activeMentionState.activeIdx]);
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          closeTagMentionMenu();
+          return;
+        }
+      }
+      if (e.key === 'Backspace') deleteAtomicIfAdjacent(-1, e);
+      else if (e.key === 'Delete') deleteAtomicIfAdjacent(1, e);
+    });
+
+    tplBodyEl.addEventListener('input', () => {
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount && sel.anchorNode?.nodeType === Node.TEXT_NODE) {
+        const txtNode = sel.anchorNode;
+        const match = txtNode.nodeValue.match(/\{\{[a-z0-9_]+\}\}/i);
+        if (match) {
+          const idx = match.index;
+          const before = txtNode.nodeValue.slice(0, idx);
+          const after = txtNode.nodeValue.slice(idx + match[0].length);
+          const tok = createTagTokenElement(match[0]);
+          const parent = txtNode.parentNode;
+          const afterNode = document.createTextNode(after);
+          if (before) parent.insertBefore(document.createTextNode(before), txtNode);
+          parent.insertBefore(tok, txtNode);
+          parent.insertBefore(afterNode, txtNode);
+          parent.removeChild(txtNode);
+          const r = document.createRange();
+          r.setStart(afterNode, 0);
+          r.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(r);
+        }
+      }
+      saveSelection();
+      syncSelectedTokens();
+      refreshTplPreview();
+      updateMentionFromCaret();
+    });
+
+    tplBodyEl.addEventListener('copy', (e) => {
+      const sel = window.getSelection();
+      if (!sel || !sel.rangeCount || sel.isCollapsed) return;
+      const frag = sel.getRangeAt(0).cloneContents();
+      e.clipboardData.setData('text/plain', serializeNodesToTemplateText(frag));
+      e.preventDefault();
+    });
+
+    tplBodyEl.addEventListener('cut', (e) => {
+      const sel = window.getSelection();
+      if (!sel || !sel.rangeCount || sel.isCollapsed) return;
+      const range = sel.getRangeAt(0);
+      e.clipboardData.setData('text/plain', serializeNodesToTemplateText(range.cloneContents()));
+      range.deleteContents();
+      e.preventDefault();
+      saveSelection();
+      syncSelectedTokens();
+      refreshTplPreview();
+      updateMentionFromCaret();
+    });
+
+    tplBodyEl.addEventListener('paste', (e) => {
+      e.preventDefault();
+      const plain = e.clipboardData?.getData('text/plain') || '';
+      const sel = window.getSelection();
+      if (!sel || !sel.rangeCount) return;
+      const range = sel.getRangeAt(0);
+      range.deleteContents();
+      const frag = templateTextToFragment(plain);
+      const lastChild = frag.lastChild;
+      range.insertNode(frag);
+      if (lastChild) {
+        const r = document.createRange();
+        r.setStartAfter(lastChild);
+        r.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(r);
+      }
+      saveSelection();
+      syncSelectedTokens();
+      refreshTplPreview();
+      updateMentionFromCaret();
+    });
+
+    tplBodyEl.addEventListener('keyup', (e) => {
+      saveSelection();
+      syncSelectedTokens();
+      if (!['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(e.key)) {
+        updateMentionFromCaret();
+      }
+    });
+    tplBodyEl.addEventListener('mouseup', () => {
+      saveSelection();
+      syncSelectedTokens();
+      updateMentionFromCaret();
+    });
+    tplBodyEl.addEventListener('blur', () => {
+      setTimeout(() => {
+        if (document.activeElement !== tplBodyEl) closeTagMentionMenu();
+      }, 140);
+    });
+
+    if (activeTplSelHandler) document.removeEventListener('selectionchange', activeTplSelHandler);
+    activeTplSelHandler = () => {
+      if (document.contains(tplBodyEl)) {
+        saveSelection();
+        syncSelectedTokens();
+      }
+    };
+    document.addEventListener('selectionchange', activeTplSelHandler);
 
     $$('[data-insert-tag]').forEach((btn) => {
+      btn.onmousedown = (e) => e.preventDefault();
       btn.onclick = () => {
-        const tag = btn.dataset.insertTag;
-        const start = tplBodyTa.selectionStart ?? tplBodyTa.value.length;
-        const end = tplBodyTa.selectionEnd ?? tplBodyTa.value.length;
-        tplBodyTa.value = tplBodyTa.value.slice(0, start) + tag + tplBodyTa.value.slice(end);
-        tplBodyTa.focus();
-        tplBodyTa.setSelectionRange(start + tag.length, start + tag.length);
+        const tagKey = btn.dataset.insertTag;
+        closeTagMentionMenu();
+        tplBodyEl.focus();
+        const sel = window.getSelection();
+        let range;
+        if (sel && sel.rangeCount > 0 && tplBodyEl.contains(sel.anchorNode)) {
+          range = sel.getRangeAt(0);
+        } else if (savedRange && tplBodyEl.contains(savedRange.startContainer)) {
+          range = savedRange.cloneRange();
+        } else {
+          range = document.createRange();
+          range.selectNodeContents(tplBodyEl);
+          range.collapse(false);
+        }
+        range.deleteContents();
+        const tok = createTagTokenElement(tagKey);
+        const spaceNode = document.createTextNode(' ');
+        range.insertNode(spaceNode);
+        range.insertNode(tok);
+        const after = document.createRange();
+        after.setStartAfter(spaceNode);
+        after.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(after);
+        saveSelection();
+        syncSelectedTokens();
         refreshTplPreview();
       };
     });
@@ -3963,7 +4450,7 @@ function bindActiveViewEvents() {
       if (!tpl) return;
       tpl.name = $('#inp-tpl-name').value.trim() || 'Modèle sans nom';
       tpl.keywords = $('#inp-tpl-keywords').value.trim();
-      tpl.body = $('#inp-tpl-body').value;
+      tpl.body = serializeNodesToTemplateText($('#inp-tpl-body'));
       const isDef = $('#chk-tpl-default').checked;
       if (isDef) {
         for (const item of app.store.templates) item.isDefault = item.id === tpl.id;
@@ -4654,6 +5141,7 @@ function bindActiveViewEvents() {
 
 function renderApp() {
   closeAddressAutocomplete();
+  closeTagMentionMenu();
   renderShellChrome();
   const container = $('#view-content');
   if (app.nav === 'relances') container.innerHTML = renderRelancesView();
