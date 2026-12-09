@@ -2178,6 +2178,257 @@ a { color: inherit; text-decoration: none; }
 
 /* CSV Import Modal */
 .modal-card.modal-card-wide { max-width: 680px; }
+
+/* Cloud Backup / Restore Progress Modal (compact, fits without scrollbar) */
+.modal-card.modal-card-cloud {
+  max-width: 580px;
+  padding: 16px 18px;
+  gap: 11px;
+  overflow-y: visible;
+}
+.cloud-modal-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.cloud-dir-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--pill-active-bg);
+  border: 1px solid var(--pill-active-border);
+  color: var(--pill-active-text);
+  white-space: nowrap;
+}
+.cloud-modal-scope {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+.cloud-prog-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.cloud-prog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.cloud-prog-phase {
+  font-weight: 600;
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.cloud-prog-pct {
+  font-weight: 700;
+  color: var(--pill-active-text);
+  flex-shrink: 0;
+}
+.cloud-prog-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid var(--glass-border);
+  overflow: hidden;
+}
+:root[data-theme="light"] .cloud-prog-track {
+  background: rgba(15, 23, 42, 0.08);
+}
+.cloud-prog-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 9999px;
+  background: var(--accent-grad);
+  box-shadow: 0 0 12px var(--accent-ring);
+  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.cloud-steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cloud-step-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: rgba(0, 0, 0, 0.14);
+  transition: background 0.2s ease, border-color 0.2s ease, opacity 0.2s ease, padding 0.18s ease;
+  opacity: 0.92;
+  cursor: pointer;
+}
+:root[data-theme="light"] .cloud-step-row {
+  background: rgba(15, 23, 42, 0.04);
+}
+.cloud-step-row:hover {
+  border-color: var(--accent-border);
+}
+:root[data-theme="light"] .cloud-step-row:hover {
+  border-color: var(--accent-border-light);
+}
+.cloud-step-row.is-pending { opacity: 0.60; }
+.cloud-step-row.is-active {
+  opacity: 1;
+  background: var(--pill-active-bg);
+  border-color: var(--pill-active-border);
+  box-shadow: 0 0 0 1px var(--pill-active-border);
+}
+:root[data-theme="light"] .cloud-step-row.is-active {
+  background: linear-gradient(var(--accent-soft-light), var(--accent-soft-light)), rgba(255, 255, 255, 0.94);
+  border-color: var(--accent-border-light);
+}
+.cloud-step-row.is-done {
+  opacity: 1;
+  border-color: rgba(52, 211, 153, 0.42);
+  background: rgba(16, 185, 129, 0.10);
+}
+:root[data-theme="light"] .cloud-step-row.is-done {
+  background: rgba(16, 185, 129, 0.09);
+  border-color: rgba(5, 150, 105, 0.35);
+}
+.cloud-step-row.is-error {
+  opacity: 1;
+  border-color: rgba(248, 113, 113, 0.55);
+  background: rgba(239, 68, 68, 0.14);
+}
+.cloud-step-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.cloud-step-ico {
+  font-size: 14px;
+  line-height: 1.1;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.cloud-step-copy {
+  min-width: 0;
+  flex: 1;
+}
+.cloud-step-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-main);
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cloud-step-detail {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.3;
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cloud-step-row.is-expanded {
+  align-items: flex-start;
+  padding: 9px 10px;
+  opacity: 1;
+  border-color: var(--accent-border);
+}
+:root[data-theme="light"] .cloud-step-row.is-expanded {
+  border-color: var(--accent-border-light);
+}
+.cloud-step-row.is-expanded .cloud-step-title,
+.cloud-step-row.is-expanded .cloud-step-detail {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+.cloud-step-status {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-dim);
+}
+.cloud-step-row.is-active .cloud-step-status {
+  border-color: var(--pill-active-border);
+  background: var(--pill-active-bg);
+  color: var(--pill-active-text);
+}
+.cloud-step-row.is-done .cloud-step-status {
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(16, 185, 129, 0.22);
+  color: #a7f3d0;
+}
+:root[data-theme="light"] .cloud-step-row.is-done .cloud-step-status {
+  color: #047857;
+}
+.cloud-step-row.is-error .cloud-step-status {
+  border-color: rgba(248, 113, 113, 0.65);
+  background: rgba(239, 68, 68, 0.22);
+  color: #fecaca;
+}
+:root[data-theme="light"] .cloud-step-row.is-error .cloud-step-status {
+  color: #991b1b;
+}
+.cloud-step-spinner {
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  display: inline-block;
+  animation: spin 0.7s linear infinite;
+}
+.cloud-modal-footer {
+  padding-top: 10px;
+  border-top: 1px solid var(--glass-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cloud-footer-msg {
+  font-size: 12px;
+  color: var(--text-muted);
+  min-height: 18px;
+  line-height: 18px;
+}
+.cloud-footer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.is-invisible {
+  visibility: hidden;
+  pointer-events: none;
+}
+@media (max-width: 640px) {
+  .modal-card.modal-card-cloud {
+    max-height: 92vh;
+    overflow-y: auto;
+  }
+}
 .csv-options-bar {
   display: flex;
   flex-wrap: wrap;

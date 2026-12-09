@@ -2030,9 +2030,20 @@ function renderSettingsView() {
               ? `
             <div style="padding-top:10px;border-top:1px solid var(--glass-border);display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-muted);">
               <span class="cal-dot" style="background:#10b981;"></span>
-              <span>Calendrier actif : <strong style="color:var(--text-main);">Babel Echo</strong> (créé et géré automatiquement par l’application).</span>
+              <span>Calendrier actif : <strong style="color:var(--text-main);">Babel Echo</strong> ${session.connected ? '(créé et géré automatiquement par l’application).' : '(mode local hors-ligne, aucun compte requis).'}</span>
             </div>`
-              : `
+              : !session.connected
+                ? `
+            <div style="padding-top:12px;border-top:1px solid var(--glass-border);">
+              <div style="padding:12px;border-radius:12px;border:1px solid rgba(251,191,36,0.42);background:rgba(245,158,11,0.12);font-size:12.5px;display:flex;flex-direction:column;gap:8px;">
+                <strong>☁️ Aucun compte Google n’est paramétré</strong>
+                <span style="color:var(--text-muted);line-height:1.45;">Connectez un compte Google pour accéder à vos calendriers Google existants ou en créer un nouveau. En attendant, vos rendez-vous restent dans le calendrier local <strong>Babel Echo</strong>.</span>
+                <div>
+                  <button type="button" class="glass-btn glass-btn-primary glass-btn-sm" data-stab-inline="google">Connecter un compte Google</button>
+                </div>
+              </div>
+            </div>`
+                : `
             <div style="padding-top:12px;border-top:1px solid var(--glass-border);display:flex;flex-direction:column;gap:12px;">
               <div>
                 <span class="field-label">Calendrier Google à utiliser</span>
@@ -2689,20 +2700,374 @@ function enhanceClearableInputs(root = document) {
 
 /* -------------------- Modals -------------------- */
 
-function openModal(html, { wide = false } = {}) {
+function openModal(html, { wide = false, cloud = false } = {}) {
   const card = $('#modal-card');
   card.classList.toggle('modal-card-wide', Boolean(wide));
+  card.classList.toggle('modal-card-cloud', Boolean(cloud));
   card.innerHTML = html;
   $('#modal-backdrop').classList.remove('hidden');
   enhanceClearableInputs(card);
 }
 
 function closeModal() {
+  if (app.modalLocked) return;
   closeAddressAutocomplete();
   $('#modal-backdrop').classList.add('hidden');
   const card = $('#modal-card');
-  card.classList.remove('modal-card-wide');
+  card.classList.remove('modal-card-wide', 'modal-card-cloud');
   card.innerHTML = '';
+}
+
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function openCloudTransferModal(mode) {
+  const prov = getActiveCloudProvider();
+  if (!prov || !prov.supportsAutoSave || !prov.isConnected()) {
+    showToast('Connectez d’abord un stockage cloud dans Stockage & Sauvegarde.');
+    return;
+  }
+
+  const isBackup = mode === 'backup';
+  const providerName = prov.name;
+  const folderHint = prov.id === 'oneDrive' ? 'AppFolder OneDrive' : 'dossier privé appDataFolder';
+  const appContactsCount = (app.store.appContacts || []).length;
+  const phoneContactsCount = (app.store.phoneContacts || []).length;
+  const tplCount = (app.store.templates || []).length;
+  const addrCount = getNormalizedAddressTags(app.settings).length;
+  const linksCount = Object.keys(app.store.eventContactLinks || {}).length;
+  const statesCount = Object.keys(app.store.reminderStates || {}).length;
+
+  const steps = isBackup
+    ? [
+        {
+          icon: '👥',
+          title: 'Répertoires locaux (Babel Echo & Téléphone)',
+          detail: `${appContactsCount} contacts Babel Echo et ${phoneContactsCount} contacts téléphone importés`,
+          activeTxt: 'Collecte…',
+          doneTxt: 'Préparés'
+        },
+        {
+          icon: '📝',
+          title: "Modèles de SMS, signature & tags d'adresse",
+          detail: `${tplCount} modèles de relance · ${addrCount} tags d'adresse · signature « ${app.settings.signature || '—'} »`,
+          activeTxt: 'Préparation…',
+          doneTxt: 'Préparés'
+        },
+        {
+          icon: '💬',
+          title: 'Statuts des relances & associations RDV ↔ contact',
+          detail: `${statesCount} statuts suivis et ${linksCount} associations manuelles contact ↔ RDV`,
+          activeTxt: 'Collecte…',
+          doneTxt: 'Préparés'
+        },
+        {
+          icon: '⚙️',
+          title: 'Paramètres partagés Windows ⇄ Android',
+          detail: 'Source du calendrier, priorité des répertoires, apparence, teinte et période de référence',
+          activeTxt: 'Sérialisation…',
+          doneTxt: 'Préparés'
+        },
+        {
+          icon: '☁️',
+          title: `Envoi vers ${providerName}`,
+          detail: `Écriture sécurisée de babel-echo-sync.json dans votre ${folderHint}`,
+          activeTxt: 'Envoi…',
+          doneTxt: 'Enregistré'
+        }
+      ]
+    : [
+        {
+          icon: '☁️',
+          title: `Lecture depuis ${providerName}`,
+          detail: `Téléchargement de la dernière sauvegarde (babel-echo-sync.json) depuis votre ${folderHint}`,
+          activeTxt: 'Lecture…',
+          doneTxt: 'Téléchargée'
+        },
+        {
+          icon: '👥',
+          title: 'Fusion des répertoires locaux',
+          detail: `Fusion des contacts Babel Echo (${appContactsCount} locaux) et Téléphone (${phoneContactsCount} locaux) sans doublon`,
+          activeTxt: 'Fusion…',
+          doneTxt: 'Fusionnés'
+        },
+        {
+          icon: '📝',
+          title: "Fusion des modèles de SMS & tags d'adresse",
+          detail: `Conservation de la version la plus récente (${tplCount} modèles · ${addrCount} tags d'adresse)`,
+          activeTxt: 'Fusion…',
+          doneTxt: 'À jour'
+        },
+        {
+          icon: '💬',
+          title: 'Fusion des statuts de relances & liens contact',
+          detail: 'Récupération des états Prêt (Android) / Envoyé et des associations manuelles',
+          activeTxt: 'Fusion…',
+          doneTxt: 'Fusionnés'
+        },
+        {
+          icon: '⚙️',
+          title: 'Application des paramètres partagés & enregistrement local',
+          detail: 'Mise à jour de vos préférences (calendrier, répertoires, apparence) dans IndexedDB',
+          activeTxt: 'Application…',
+          doneTxt: 'Appliqués'
+        }
+      ];
+
+  const directionBadge = isBackup
+    ? `💻 Appareil  →  ☁️ ${escapeHtml(providerName)}`
+    : `☁️ ${escapeHtml(providerName)}  →  💻 Appareil`;
+
+  const scopeNote = isBackup
+    ? 'Sauvegarde vos données Babel Echo sur le Drive (sans toucher à Google Calendar ni Google Contacts).'
+    : 'Fusionne la sauvegarde cloud avec vos données locales en gardant les versions les plus récentes.';
+
+  openModal(
+    `
+    <div class="modal-header" style="gap:10px;">
+      <div style="min-width:0;flex:1;">
+        <div class="cloud-modal-head-row">
+          <h3 class="modal-title" style="font-size:15px;">${isBackup ? `☁️ Sauvegarde sur ${escapeHtml(providerName)}` : `⬇ Restauration depuis ${escapeHtml(providerName)}`}</h3>
+          <span class="cloud-dir-pill">${directionBadge}</span>
+        </div>
+        <p class="cloud-modal-scope">${scopeNote}</p>
+      </div>
+      <button id="m-cloud-close-x" type="button" class="glass-btn glass-btn-sm" title="Fermer">✕</button>
+    </div>
+
+    <div class="cloud-prog-wrap">
+      <div class="cloud-prog-head">
+        <span id="m-cloud-phase" class="cloud-prog-phase">Prêt — vérifiez les éléments puis démarrez</span>
+        <span id="m-cloud-pct" class="cloud-prog-pct mono">0 %</span>
+      </div>
+      <div id="m-cloud-bar-wrap" class="cloud-prog-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div id="m-cloud-bar" class="cloud-prog-fill"></div>
+      </div>
+    </div>
+
+    <div class="cloud-steps-list">
+      ${steps
+        .map(
+          (st, idx) => `
+        <div id="m-cloud-step-${idx}" class="cloud-step-row" data-cloud-step="${idx}" role="button" tabindex="0" aria-expanded="false" title="Cliquer pour afficher tout le détail">
+          <div class="cloud-step-main">
+            <span class="cloud-step-ico">${st.icon}</span>
+            <div class="cloud-step-copy">
+              <div class="cloud-step-title">${escapeHtml(st.title)}</div>
+              <div id="m-cloud-det-${idx}" class="cloud-step-detail">${escapeHtml(st.detail)}</div>
+            </div>
+          </div>
+          <span id="m-cloud-st-${idx}" class="cloud-step-status">⏳ En attente</span>
+        </div>`
+        )
+        .join('')}
+    </div>
+
+    <div class="cloud-modal-footer">
+      <div id="m-cloud-footer-msg" class="cloud-footer-msg">Cliquez sur un cadre pour lire le détail, puis validez avec Démarrer.</div>
+      <div class="cloud-footer-actions">
+        <button id="m-cloud-secondary-btn" type="button" class="glass-btn glass-btn-sm">Annuler</button>
+        <button id="m-cloud-primary-btn" type="button" class="glass-btn glass-btn-primary glass-btn-sm">▶ Démarrer</button>
+      </div>
+    </div>
+  `,
+    { cloud: true }
+  );
+
+  const card = $('#modal-card');
+  const stepRows = Array.from(card.querySelectorAll('[data-cloud-step]'));
+  const toggleStepRow = (targetRow) => {
+    const willExpand = !targetRow.classList.contains('is-expanded');
+    stepRows.forEach((r) => {
+      const active = willExpand && r === targetRow;
+      r.classList.toggle('is-expanded', active);
+      r.setAttribute('aria-expanded', String(active));
+    });
+  };
+  stepRows.forEach((row) => {
+    row.onclick = () => toggleStepRow(row);
+    row.onkeydown = (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleStepRow(row);
+      }
+    };
+  });
+
+  const closeX = $('#m-cloud-close-x');
+  const secondaryBtn = $('#m-cloud-secondary-btn');
+  const primaryBtn = $('#m-cloud-primary-btn');
+  const bar = $('#m-cloud-bar');
+  const barWrap = $('#m-cloud-bar-wrap');
+  const pctEl = $('#m-cloud-pct');
+  const phaseEl = $('#m-cloud-phase');
+  const footerEl = $('#m-cloud-footer-msg');
+
+  const setProgress = (pct, label) => {
+    if (bar) bar.style.width = `${pct}%`;
+    if (barWrap) barWrap.setAttribute('aria-valuenow', String(pct));
+    if (pctEl) pctEl.textContent = `${pct} %`;
+    if (phaseEl && label) phaseEl.textContent = label;
+  };
+
+  const setStepState = (idx, stateName, badgeHtml) => {
+    const row = $(`#m-cloud-step-${idx}`);
+    const stEl = $(`#m-cloud-st-${idx}`);
+    if (row) {
+      row.classList.remove('is-pending', 'is-active', 'is-done', 'is-error');
+      if (stateName) row.classList.add(stateName);
+    }
+    if (stEl && badgeHtml !== undefined) stEl.innerHTML = badgeHtml;
+  };
+
+  const finishButtons = ({ allowRetry = false, primaryLabel = '✓ Terminer' } = {}) => {
+    app.modalLocked = false;
+    if (closeX) {
+      closeX.disabled = false;
+      closeX.title = 'Fermer';
+      closeX.onclick = closeModal;
+    }
+    if (secondaryBtn) {
+      if (allowRetry) {
+        secondaryBtn.disabled = false;
+        secondaryBtn.textContent = '↻ Réessayer';
+        secondaryBtn.classList.remove('is-invisible');
+        secondaryBtn.onclick = runProcess;
+      } else {
+        secondaryBtn.disabled = true;
+        secondaryBtn.classList.add('is-invisible');
+        secondaryBtn.onclick = null;
+      }
+    }
+    if (primaryBtn) {
+      primaryBtn.disabled = false;
+      primaryBtn.className = 'glass-btn glass-btn-primary glass-btn-sm';
+      primaryBtn.textContent = primaryLabel;
+      primaryBtn.onclick = closeModal;
+    }
+  };
+
+  const runProcess = async () => {
+    app.modalLocked = true;
+    stepRows.forEach((_, idx) => setStepState(idx, 'is-pending', '⏳ En attente'));
+    setProgress(0, 'Initialisation…');
+    if (footerEl) footerEl.textContent = 'Opération en cours, veuillez patienter…';
+    if (closeX) {
+      closeX.disabled = true;
+      closeX.title = "Disponible à la fin de l'opération";
+    }
+    if (secondaryBtn) {
+      secondaryBtn.disabled = true;
+      secondaryBtn.classList.add('is-invisible');
+    }
+    if (primaryBtn) {
+      primaryBtn.disabled = true;
+      primaryBtn.className = 'glass-btn glass-btn-sm';
+      primaryBtn.textContent = 'En cours…';
+      primaryBtn.onclick = null;
+    }
+
+    let currentStep = 0;
+    const activate = (idx) => {
+      currentStep = idx;
+      setStepState(idx, 'is-active', `<span class="cloud-step-spinner" aria-hidden="true"></span> ${escapeHtml(steps[idx].activeTxt)}`);
+      const pct = Math.round(((idx + 0.5) / steps.length) * 100);
+      setProgress(pct, `Étape ${idx + 1} / ${steps.length} — ${steps[idx].title}`);
+    };
+    const complete = (idx, labelOverride) => {
+      setStepState(idx, 'is-done', `✓ ${escapeHtml(labelOverride || steps[idx].doneTxt)}`);
+    };
+
+    try {
+      if (isBackup) {
+        app.cloudSaveState = 'saving';
+        let payload = null;
+        for (let i = 0; i < 4; i++) {
+          activate(i);
+          if (i === 3) payload = buildDrivePayload();
+          await sleepMs(220);
+          complete(i);
+        }
+
+        activate(4);
+        await prov.write(payload || buildDrivePayload());
+        complete(4);
+
+        app.cloudSaveState = 'saved';
+        app.lastCloudSaveAt = Date.now();
+        const nowTime = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        setProgress(100, `✓ Sauvegarde terminée sur ${providerName}`);
+        if (footerEl) footerEl.textContent = `Sauvegarde complète enregistrée à ${nowTime} ✓`;
+        showToast(`Données enregistrées sur ${providerName} ✓`);
+        renderApp();
+        finishButtons({ allowRetry: false, primaryLabel: '✓ Terminer' });
+      } else {
+        activate(0);
+        const remote = await prov.read();
+        if (!remote) {
+          setStepState(0, 'is-error', '○ Vide');
+          setProgress(20, `Aucune sauvegarde trouvée sur ${providerName}`);
+          if (footerEl) footerEl.textContent = `Aucun fichier de sauvegarde trouvé sur ${providerName}.`;
+          showToast(`Aucune sauvegarde trouvée sur ${providerName}`);
+          finishButtons({ allowRetry: true, primaryLabel: 'Fermer' });
+          return;
+        }
+        complete(0);
+
+        const merged = mergeSyncedPayloads(buildDrivePayload(), remote);
+
+        activate(1);
+        const det1 = $('#m-cloud-det-1');
+        if (det1) {
+          det1.textContent = `${(merged.appContacts || []).length} contacts Babel Echo et ${(merged.phoneContacts || []).length} contacts téléphone après fusion`;
+        }
+        await sleepMs(220);
+        complete(1);
+
+        activate(2);
+        const det2 = $('#m-cloud-det-2');
+        if (det2) {
+          const mAddr = merged.sharedPrefs?.addressTags?.length || addrCount;
+          det2.textContent = `${(merged.templates || []).length} modèles de SMS · ${mAddr} tags d'adresse conservés`;
+        }
+        await sleepMs(220);
+        complete(2);
+
+        activate(3);
+        const det3 = $('#m-cloud-det-3');
+        if (det3) {
+          det3.textContent = `${Object.keys(merged.reminderStates || {}).length} statuts de relances et ${Object.keys(merged.eventContactLinks || {}).length} liens contact fusionnés`;
+        }
+        await sleepMs(220);
+        complete(3);
+
+        activate(4);
+        applyMergedCloudPayload(merged);
+        await saveSettings();
+        await saveStore({ pushDrive: false });
+        complete(4);
+
+        const nowTime = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        setProgress(100, `✓ Restauration terminée depuis ${providerName}`);
+        if (footerEl) footerEl.textContent = `Données restaurées et fusionnées à ${nowTime} ✓`;
+        showToast(`Données restaurées et fusionnées depuis ${providerName} ✓`);
+        renderApp();
+        finishButtons({ allowRetry: false, primaryLabel: '✓ Terminer' });
+      }
+    } catch (err) {
+      if (isBackup) app.cloudSaveState = 'error';
+      setStepState(currentStep, 'is-error', '⚠ Échec');
+      if (phaseEl) phaseEl.textContent = isBackup ? `Échec de la sauvegarde sur ${providerName}` : `Échec de la restauration depuis ${providerName}`;
+      if (footerEl) footerEl.textContent = `Erreur : ${err?.message || 'Opération interrompue'}`;
+      showToast(`${isBackup ? 'Échec sauvegarde' : 'Échec restauration'} ${providerName} : ${err?.message || err}`);
+      finishButtons({ allowRetry: true, primaryLabel: 'Fermer' });
+    }
+  };
+
+  if (closeX) closeX.onclick = closeModal;
+  if (secondaryBtn) secondaryBtn.onclick = closeModal;
+  if (primaryBtn) primaryBtn.onclick = runProcess;
 }
 
 function openSmsCustomizeModal(eventKey) {
@@ -4790,42 +5155,12 @@ function bindActiveViewEvents() {
 
   const btnCloudSaveNow = $('#btn-cloud-save-now');
   if (btnCloudSaveNow) {
-    btnCloudSaveNow.onclick = async () => {
-      const prov = getActiveCloudProvider();
-      try {
-        app.cloudSaveState = 'saving';
-        await prov.write(buildDrivePayload());
-        app.cloudSaveState = 'saved';
-        app.lastCloudSaveAt = Date.now();
-        showToast(`Données enregistrées sur ${prov.name} ✓`);
-        renderApp();
-      } catch (err) {
-        app.cloudSaveState = 'error';
-        showToast(`Échec sauvegarde ${prov.name} : ${err.message}`);
-      }
-    };
+    btnCloudSaveNow.onclick = () => openCloudTransferModal('backup');
   }
 
   const btnCloudRestoreNow = $('#btn-cloud-restore-now');
   if (btnCloudRestoreNow) {
-    btnCloudRestoreNow.onclick = async () => {
-      const prov = getActiveCloudProvider();
-      try {
-        const remote = await prov.read();
-        if (!remote) {
-          showToast(`Aucune sauvegarde trouvée sur ${prov.name}`);
-          return;
-        }
-        const merged = mergeSyncedPayloads(buildDrivePayload(), remote);
-        applyMergedCloudPayload(merged);
-        await saveSettings();
-        await saveStore({ pushDrive: false });
-        showToast(`Données restaurées et fusionnées depuis ${prov.name} ✓`);
-        renderApp();
-      } catch (err) {
-        showToast(`Échec restauration ${prov.name} : ${err.message}`);
-      }
-    };
+    btnCloudRestoreNow.onclick = () => openCloudTransferModal('restore');
   }
 
   const btnCloudDisconnect = $('#btn-cloud-disconnect');
