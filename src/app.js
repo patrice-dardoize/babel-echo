@@ -2500,6 +2500,67 @@ function renderSettingsView() {
   return body;
 }
 
+/* -------------------- Clearable Inputs (✕ inside text/search/tel/email/url inputs) -------------------- */
+
+const CLEARABLE_INPUT_TYPES = new Set(['text', 'search', 'tel', 'email', 'url']);
+
+function enhanceClearableInputs(root = document) {
+  if (!root) return;
+  const inputs = root.querySelectorAll('input.glass-input');
+  inputs.forEach((inp) => {
+    const type = (inp.getAttribute('type') || 'text').toLowerCase();
+    if (!CLEARABLE_INPUT_TYPES.has(type) || inp.disabled || inp.readOnly) return;
+    if (inp.parentElement?.classList.contains('clearable-input-wrap')) {
+      inp.parentElement.classList.toggle('has-value', inp.value.length > 0);
+      return;
+    }
+
+    const wrap = document.createElement('span');
+    wrap.className = 'clearable-input-wrap';
+    if (inp.classList.contains('search-input')) {
+      wrap.classList.add('is-search-wrap');
+    }
+    if (inp.style.flex) {
+      wrap.style.flex = inp.style.flex;
+      inp.style.flex = '';
+    }
+    if (inp.style.maxWidth) {
+      wrap.style.maxWidth = inp.style.maxWidth;
+      inp.style.maxWidth = '';
+    }
+
+    inp.parentNode.insertBefore(wrap, inp);
+    wrap.appendChild(inp);
+
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'input-clear-btn';
+    clearBtn.setAttribute('aria-label', 'Effacer');
+    clearBtn.title = 'Effacer';
+    clearBtn.tabIndex = -1;
+    clearBtn.textContent = '✕';
+    wrap.appendChild(clearBtn);
+
+    const sync = () => wrap.classList.toggle('has-value', inp.value.length > 0);
+    sync();
+
+    inp.addEventListener('input', sync);
+    inp.addEventListener('change', sync);
+
+    clearBtn.addEventListener('mousedown', (e) => e.preventDefault());
+    clearBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!inp.value) return;
+      inp.value = '';
+      sync();
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      inp.dispatchEvent(new Event('change', { bubbles: true }));
+      inp.focus();
+    });
+  });
+}
+
 /* -------------------- Modals -------------------- */
 
 function openModal(html, { wide = false } = {}) {
@@ -2507,6 +2568,7 @@ function openModal(html, { wide = false } = {}) {
   card.classList.toggle('modal-card-wide', Boolean(wide));
   card.innerHTML = html;
   $('#modal-backdrop').classList.remove('hidden');
+  enhanceClearableInputs(card);
 }
 
 function closeModal() {
@@ -2898,6 +2960,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
     } else {
       titleInp.value = motif;
     }
+    titleInp.parentElement?.classList.toggle('has-value', titleInp.value.length > 0);
   };
 
   titleInp.oninput = () => {
@@ -2924,6 +2987,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
   const locInput = $('#rdv-location');
   const locPreset = $('#rdv-location-preset');
   const syncLocPresetUi = () => {
+    locInput.parentElement?.classList.toggle('has-value', locInput.value.length > 0);
     const curVal = locInput.value.trim();
     if (locPreset) {
       const matchOpt = Array.from(locPreset.options).find((o) => o.value && o.value === curVal);
@@ -4599,6 +4663,7 @@ function renderApp() {
   else container.innerHTML = renderSettingsView();
 
   bindActiveViewEvents();
+  enhanceClearableInputs($('#view-content'));
 }
 
 /* -------------------- Global Event Wiring & Bootstrap -------------------- */
