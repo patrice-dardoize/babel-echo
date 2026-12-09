@@ -963,7 +963,15 @@ function renderShellChrome() {
     { id: 'templates', icon: '📝', label: t('navTemplates'), badge: tplCount }
   ];
 
-  $('#nav-items-primary').innerHTML = primaryItems
+  const navOpen = app.settings.navMenuOpen !== false;
+  const navGroupBtn = $('#btn-toggle-nav-group');
+  const navSecChev = $('#nav-sec-chev');
+  const primaryNavEl = $('#nav-items-primary');
+  if (navGroupBtn) navGroupBtn.setAttribute('aria-expanded', String(navOpen));
+  if (navSecChev) navSecChev.textContent = navOpen ? '▾' : '▸';
+  if (primaryNavEl) primaryNavEl.classList.toggle('hidden', !navOpen && !app.settings.navCollapsed);
+
+  primaryNavEl.innerHTML = primaryItems
     .map(
       (item) => `
       <button type="button" class="nav-item ${app.nav === item.id ? 'active' : ''}" data-nav="${item.id}" title="${escapeHtml(item.label)}">
@@ -1121,6 +1129,15 @@ function renderShellChrome() {
       showLockScreen();
     };
   });
+
+  const toggleNavGroup = $('#btn-toggle-nav-group');
+  if (toggleNavGroup) {
+    toggleNavGroup.onclick = async () => {
+      app.settings.navMenuOpen = !(app.settings.navMenuOpen !== false);
+      await saveSettings();
+      renderApp();
+    };
+  }
 
   const toggleSettingsGroup = $('#btn-toggle-settings-group');
   if (toggleSettingsGroup) {

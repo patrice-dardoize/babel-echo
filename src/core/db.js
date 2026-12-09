@@ -92,6 +92,7 @@ export const DEFAULT_SETTINGS = {
   customWallpaper: null,
   viewMode: 'cards', // 'cards' | 'list' | 'compact'
   navCollapsed: false,
+  navMenuOpen: true,
   settingsMenuOpen: true,
   horizon: 'week', // 'today' | 'tomorrow' | '3days' | 'week' | '14days'
   defaultCountryCode: '+33',
