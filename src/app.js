@@ -693,7 +693,7 @@ async function syncAllWithGoogle({ interactive = false, onProgress = null } = {}
   try {
     report({ index: 0, state: 'active', badge: interactive || !session.connected ? 'Connexion…' : 'Lecture…' });
     if (interactive || !session.connected) {
-      await connectGoogle(app.settings.googleClientId || APP_CONFIG.googleClientId, {
+      await connectGoogle(APP_CONFIG.googleClientId, {
         interactive: true,
         forceSelectAccount: !session.knownEmail
       });
@@ -1996,16 +1996,6 @@ function renderSettingsView() {
           <div style="font-size:12px;color:var(--text-dim);">
             Besoin d'enregistrer vos données sur <strong>OneDrive</strong> (ou un autre Drive) ? Choisissez votre fournisseur dans <em>Paramètres → Stockage &amp; Sauvegarde</em>.
           </div>
-        </div>
-
-        <div class="glass-card settings-subcard">
-          <label class="field-col">
-            <span class="field-label" style="margin:0;">Client ID OAuth Google</span>
-            <input id="inp-google-client-id" type="text" class="glass-input mono" style="font-size:12px;" value="${escapeHtml(app.settings.googleClientId || '')}" />
-          </label>
-          <p class="settings-desc">
-            Par défaut, le Client ID de Babel Hub est pré-rempli. Assurez-vous que les APIs <strong>Google Calendar</strong>, <strong>Google People</strong> et <strong>Google Drive</strong> sont activées dans votre console Google Cloud.
-          </p>
         </div>
 
         <div class="glass-card settings-subcard">
@@ -3840,7 +3830,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
         const canWriteGoogle = !app.settings.demoMode && navigator.onLine && isRealGoogleCalendar(calObj);
 
         if (canWriteGoogle) {
-          const tok = await ensureGoogleToken(app.settings.googleClientId || APP_CONFIG.googleClientId, {
+          const tok = await ensureGoogleToken(APP_CONFIG.googleClientId, {
             interactive: true
           });
           if (!tok.token) throw new Error('Reconnexion Google annulée');
@@ -3969,7 +3959,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
       const shouldPushGoogle = !app.settings.demoMode && navigator.onLine && isRealGoogleCalendar(calObj);
 
       if (shouldPushGoogle) {
-        const tok = await ensureGoogleToken(app.settings.googleClientId || APP_CONFIG.googleClientId, {
+        const tok = await ensureGoogleToken(APP_CONFIG.googleClientId, {
           interactive: true
         });
         if (!tok.token) throw new Error('Reconnexion Google annulée — RDV non créé');
@@ -5356,12 +5346,7 @@ function bindActiveViewEvents() {
 
   const setConnectBtn = $('#btn-set-google-connect');
   if (setConnectBtn) {
-    setConnectBtn.onclick = async () => {
-      const cid = $('#inp-google-client-id')?.value.trim();
-      if (cid) {
-        app.settings.googleClientId = cid;
-        await saveSettings();
-      }
+    setConnectBtn.onclick = () => {
       const needsAuth = !getGoogleSession().connected || app.settings.demoMode;
       openSyncProgressModal({ interactive: needsAuth });
     };
