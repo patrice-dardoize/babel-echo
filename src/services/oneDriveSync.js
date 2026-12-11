@@ -63,6 +63,8 @@ async function generatePkcePair() {
   return { verifier, challenge };
 }
 
+const MS_SCOPES = 'openid profile User.Read Files.ReadWrite.AppFolder';
+
 export async function connectOneDrive(clientId) {
   const cleanId = String(clientId || '').trim();
   if (!cleanId) {
@@ -79,14 +81,16 @@ export async function connectOneDrive(clientId) {
     response_type: 'code',
     redirect_uri: redirectUri,
     response_mode: 'query',
-    scope: 'Files.ReadWrite.AppFolder User.Read',
+    scope: MS_SCOPES,
     code_challenge: challenge,
     code_challenge_method: 'S256',
     prompt: 'select_account',
     state
   });
 
-  const codeResult = await openOAuthPopup(`${MS_AUTH_ENDPOINT}?${params.toString()}`, state);
+  // Use RFC 3986 %20 encoding (account.live.com/Consent/Update can reject '+' in scope)
+  const authUrl = `${MS_AUTH_ENDPOINT}?${params.toString().replace(/\+/g, '%20')}`;
+  const codeResult = await openOAuthPopup(authUrl, state);
   const code = codeResult.code;
   if (!code) throw new Error("Code d'autorisation Microsoft manquant");
 
@@ -95,7 +99,8 @@ export async function connectOneDrive(clientId) {
     grant_type: 'authorization_code',
     code,
     redirect_uri: redirectUri,
-    code_verifier: verifier
+    code_verifier: verifier,
+    scope: MS_SCOPES
   });
 
   const tokenRes = await fetch(MS_TOKEN_ENDPOINT, {
@@ -105,7 +110,14 @@ export async function connectOneDrive(clientId) {
   });
 
   if (!tokenRes.ok) {
-    throw new Error(`Échange de jeton OneDrive échoué (${tokenRes.status})`);
+    let detail = '';
+    try {
+      const errJson = await tokenRes.json();
+      detail = errJson.error_description || errJson.error || '';
+    } catch {
+      // Ignore parse error
+    }
+    throw new Error(`Échange de jeton OneDrive échoué (${tokenRes.status})${detail ? ` : ${detail}` : ''}`);
   }
   const tokenJson = await tokenRes.json();
   accessToken = tokenJson.access_token;

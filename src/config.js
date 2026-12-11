@@ -4,8 +4,8 @@
  */
 export const APP_CONFIG = {
   appName: 'Babel Echo',
-  appVersion: '1.6.3',
-  buildTag: 'babel-echo-v1.6.3',
+  appVersion: '1.6.4',
+  buildTag: 'babel-echo-v1.6.4',
   dedicatedCalendarName: 'Babel Echo',
   dedicatedCalendarDescription: 'Agenda dédié aux rendez-vous et relances SMS gérés par Babel Echo.',
   googleClientId: '143236483055-oai0uodjs5e1air5fuf8kgbetrb3fck1.apps.googleusercontent.com',
