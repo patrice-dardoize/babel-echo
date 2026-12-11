@@ -2,8 +2,8 @@ import { randomBytes, toBase64Url } from '../core/crypto.js';
 import { kvDel, kvGet, kvSet } from '../core/db.js';
 import { openOAuthPopup } from './oauthPopup.js';
 
-const MS_AUTH_ENDPOINT = 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize';
-const MS_TOKEN_ENDPOINT = 'https://login.microsoftonline.com/common/oauth2/v2.0/token';
+const MS_AUTH_ENDPOINT = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize';
+const MS_TOKEN_ENDPOINT = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/token';
 const GRAPH_ME = 'https://graph.microsoft.com/v1.0/me';
 const GRAPH_APPROOT_FILE =
   'https://graph.microsoft.com/v1.0/me/drive/special/approot:/babel-echo-data.json:/content';
@@ -63,7 +63,7 @@ async function generatePkcePair() {
   return { verifier, challenge };
 }
 
-const MS_SCOPES = 'openid profile User.Read Files.ReadWrite.AppFolder';
+const MS_SCOPES = 'User.Read Files.ReadWrite.AppFolder';
 
 export async function connectOneDrive(clientId) {
   const cleanId = String(clientId || '').trim();
@@ -80,7 +80,7 @@ export async function connectOneDrive(clientId) {
     client_id: cleanId,
     response_type: 'code',
     redirect_uri: redirectUri,
-    response_mode: 'query',
+    response_mode: 'fragment',
     scope: MS_SCOPES,
     code_challenge: challenge,
     code_challenge_method: 'S256',

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'babel-echo-v1.6.4';
+const CACHE_NAME = 'babel-echo-v1.6.5';
 const APP_SHELL = [
   './',
   './index.html',
