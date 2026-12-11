@@ -1957,6 +1957,20 @@ function renderSettingsView() {
 
   if (app.settingsTab === 'google') {
     const session = getGoogleSession();
+    const odProv = getStorageProvider('oneDrive');
+    const odConnected = Boolean(odProv?.isConnected());
+    const odEmail = odProv?.getEmail() || '';
+    const hasOdClientId = Boolean((app.settings.oneDriveClientId || APP_CONFIG.oneDriveClientId || '').trim());
+    const headerBadgeClass = session.connected ? 'sent' : odConnected ? 'prepared' : 'warn';
+    const headerBadgeLabel =
+      session.connected && odConnected
+        ? '● Google & OneDrive'
+        : session.connected
+          ? '● Connecté'
+          : odConnected
+            ? '● OneDrive actif'
+            : '○ Aucun compte';
+
     body = `
       <section class="settings-screen">
         <div class="panel-header">
@@ -1964,17 +1978,34 @@ function renderSettingsView() {
             <h2 class="panel-title">☁️ ${escapeHtml(t('settingsGoogleTitle'))}</h2>
             <p class="panel-sub">${escapeHtml(t('settingsGoogleSub'))}</p>
           </div>
-          <span class="state-badge ${session.connected ? 'sent' : 'warn'}">
-            ${session.connected ? '● Connecté' : 'Non connecté'}
+          <span class="state-badge ${headerBadgeClass}">
+            ${headerBadgeLabel}
           </span>
         </div>
 
+        <!-- Google Account Card -->
         <div class="glass-card settings-subcard">
           <div class="field-row">
-            <div>
-              <div style="font-weight:700;font-size:14px;">${session.connected ? escapeHtml(session.email || 'Compte Google') : 'Aucun compte Google connecté'}</div>
-              <div style="font-size:12px;color:var(--text-dim);margin-top:2px;">
-                ${app.lastSyncAt ? `Dernière synchro : ${new Date(app.lastSyncAt).toLocaleTimeString('fr-FR')}` : 'Aucune synchronisation effectuée'}
+            <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+              <div style="width:38px;height:38px;border-radius:9999px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;flex-shrink:0;${
+                session.connected
+                  ? 'background:var(--accent-grad);color:#ffffff;'
+                  : 'background:var(--glass-bg);border:1px dashed var(--glass-border-strong);color:var(--text-muted);'
+              }">G</div>
+              <div style="min-width:0;">
+                <div style="font-weight:700;font-size:14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+                  <span>${session.connected ? escapeHtml(session.email || 'Compte Google') : 'Compte Google'}</span>
+                  <span class="state-badge ${session.connected ? 'sent' : 'to_prepare'}" style="font-size:11px;padding:2px 8px;">${session.connected ? 'Connecté' : 'Non paramétré'}</span>
+                </div>
+                <div style="font-size:12px;color:var(--text-dim);margin-top:2px;">
+                  ${
+                    session.connected
+                      ? app.lastSyncAt
+                        ? `Dernière synchro : ${new Date(app.lastSyncAt).toLocaleTimeString('fr-FR')} · Calendar, Contacts & Drive`
+                        : 'Calendar, Contacts & Google Drive connectés'
+                      : 'Synchronise Google Calendar, Google Contacts et la sauvegarde Google Drive (Windows ⇄ Android).'
+                  }
+                </div>
               </div>
             </div>
             <div class="btn-row">
@@ -1989,13 +2020,64 @@ function renderSettingsView() {
             </div>
           </div>
 
-          <label class="field-row" style="cursor:pointer;padding-top:6px;border-top:1px solid var(--glass-border);">
-            <span>Enregistrement automatique sur le Drive actif (<strong>${escapeHtml(getActiveCloudProvider().name)}</strong>)</span>
-            <input id="chk-drive-sync" type="checkbox" ${app.settings.autoCloudSave !== false ? 'checked' : ''} />
-          </label>
-          <div style="font-size:12px;color:var(--text-dim);">
-            Besoin d'enregistrer vos données sur <strong>OneDrive</strong> (ou un autre Drive) ? Choisissez votre fournisseur dans <em>Paramètres → Stockage &amp; Sauvegarde</em>.
+          ${
+            session.connected
+              ? `
+            <label class="field-row" style="cursor:pointer;padding-top:8px;border-top:1px solid var(--glass-border);">
+              <span>Enregistrement automatique sur le Drive actif (<strong>${escapeHtml(getActiveCloudProvider().name)}</strong>)</span>
+              <input id="chk-drive-sync" type="checkbox" ${app.settings.autoCloudSave !== false ? 'checked' : ''} />
+            </label>`
+              : ''
+          }
+        </div>
+
+        <!-- Microsoft OneDrive Account Card -->
+        <div class="glass-card settings-subcard">
+          <div class="field-row">
+            <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+              <div style="width:38px;height:38px;border-radius:9999px;display:flex;align-items:center;justify-content:center;font-size:15px;flex-shrink:0;${
+                odConnected
+                  ? 'background:var(--pill-active-bg);border:1px solid var(--pill-active-border);color:var(--pill-active-text);'
+                  : 'background:var(--glass-bg);border:1px dashed var(--glass-border-strong);color:var(--text-muted);'
+              }">☁️</div>
+              <div style="min-width:0;">
+                <div style="font-weight:700;font-size:14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+                  <span>${odConnected ? escapeHtml(odEmail || 'Microsoft OneDrive') : 'Microsoft OneDrive'}</span>
+                  <span class="state-badge ${odConnected ? 'prepared' : 'to_prepare'}" style="font-size:11px;padding:2px 8px;">${odConnected ? 'Connecté' : 'Non paramétré'}</span>
+                </div>
+                <div style="font-size:12px;color:var(--text-dim);margin-top:2px;">
+                  ${
+                    odConnected
+                      ? 'Sauvegarde AppFolder active (Windows ⇄ Android).'
+                      : 'Alternative cloud pour sauvegarder vos modèles, contacts Babel Echo et paramètres.'
+                  }
+                </div>
+              </div>
+            </div>
+            <div class="btn-row">
+              ${
+                odConnected
+                  ? `<button id="btn-set-onedrive-disconnect" type="button" class="glass-btn glass-btn-danger">Déconnecter</button>`
+                  : `<button id="btn-set-onedrive-connect" type="button" class="glass-btn">Connecter OneDrive</button>`
+              }
+            </div>
           </div>
+
+          ${
+            !odConnected && !APP_CONFIG.oneDriveClientId
+              ? `
+            <details id="det-onedrive-config" style="padding-top:6px;border-top:1px solid var(--glass-border);font-size:12px;">
+              <summary style="cursor:pointer;color:var(--text-dim);user-select:none;">⚙ Configuration Microsoft Entra / Azure ${hasOdClientId ? '(Client ID renseigné ✓)' : '(requis pour OneDrive)'}</summary>
+              <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px;">
+                <label class="field-col">
+                  <span class="field-label" style="margin:0;">Client ID Application Microsoft (Azure / Entra ID)</span>
+                  <input id="inp-onedrive-client-id" type="text" class="glass-input mono" style="font-size:12px;" value="${escapeHtml(app.settings.oneDriveClientId || '')}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
+                </label>
+                <span style="color:var(--text-dim);line-height:1.4;">Créez une application SPA dans Microsoft Entra ID avec l’URI de redirection <span class="mono">${escapeHtml(window.location.origin + window.location.pathname)}</span> et les permissions <span class="mono">Files.ReadWrite.AppFolder User.Read</span>.</span>
+              </div>
+            </details>`
+              : ''
+          }
         </div>
 
         <div class="glass-card settings-subcard">
@@ -2501,16 +2583,6 @@ function renderSettingsView() {
           </div>
 
           ${
-            activeProv.id === 'oneDrive'
-              ? `
-              <label class="field-col" style="padding-top:4px;">
-                <span class="field-label" style="margin:0;">Client ID Application Microsoft (Azure / Entra ID) pour OneDrive</span>
-                <input id="inp-onedrive-client-id" type="text" class="glass-input mono" style="font-size:12px;" value="${escapeHtml(app.settings.oneDriveClientId || '')}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
-              </label>`
-              : ''
-          }
-
-          ${
             activeProv.supportsAutoSave
               ? activeConnected
                 ? `
@@ -2525,11 +2597,6 @@ function renderSettingsView() {
               <div class="btn-row">
                 <button id="btn-cloud-save-now" type="button" class="glass-btn glass-btn-primary">☁️ Sauvegarder maintenant</button>
                 <button id="btn-cloud-restore-now" type="button" class="glass-btn">⬇ Restaurer depuis le Drive</button>
-                ${
-                  activeProv.id === 'oneDrive'
-                    ? `<button id="btn-cloud-disconnect" type="button" class="glass-btn glass-btn-danger">Déconnecter</button>`
-                    : ''
-                }
               </div>`
                 : `
               <div class="btn-row" style="padding-top:8px;border-top:1px solid var(--glass-border);">
@@ -5361,6 +5428,63 @@ function bindActiveViewEvents() {
     };
   }
 
+  const connectOneDriveAccount = async () => {
+    const odInp = $('#inp-onedrive-client-id');
+    if (odInp) {
+      app.settings.oneDriveClientId = odInp.value.trim();
+      await saveSettings();
+    }
+    const effectiveId = (app.settings.oneDriveClientId || APP_CONFIG.oneDriveClientId || '').trim();
+    if (!effectiveId) {
+      if (app.settingsTab !== 'google') {
+        app.nav = 'settings';
+        app.settingsTab = 'google';
+        renderApp();
+      }
+      const det = $('#det-onedrive-config');
+      if (det) det.open = true;
+      $('#inp-onedrive-client-id')?.focus();
+      showToast('Renseignez le Client ID Microsoft Entra / Azure pour connecter OneDrive');
+      return;
+    }
+    const odProv = getStorageProvider('oneDrive');
+    try {
+      await odProv.connect(app.settings);
+      if (app.settings.storageProvider === 'localOnly') {
+        app.settings.storageProvider = 'oneDrive';
+        await saveSettings();
+      }
+      if (app.settings.demoMode) {
+        app.settings.demoMode = false;
+        app.store = createEmptyStore();
+      }
+      await pullAndMergeFromActiveCloud({ interactive: true });
+      showToast('Microsoft OneDrive connecté ✓');
+      renderApp();
+    } catch (err) {
+      showToast(`Erreur OneDrive : ${err.message}`);
+    }
+  };
+
+  const setOdConnectBtn = $('#btn-set-onedrive-connect');
+  if (setOdConnectBtn) {
+    setOdConnectBtn.onclick = connectOneDriveAccount;
+  }
+
+  const setOdDisconnectBtn = $('#btn-set-onedrive-disconnect');
+  if (setOdDisconnectBtn) {
+    setOdDisconnectBtn.onclick = async () => {
+      const odProv = getStorageProvider('oneDrive');
+      await odProv.disconnect();
+      if (app.settings.storageProvider === 'oneDrive') {
+        app.settings.storageProvider = getGoogleSession().connected ? 'googleDrive' : 'localOnly';
+        await saveSettings();
+      }
+      showToast('Compte Microsoft OneDrive déconnecté');
+      renderApp();
+    };
+  }
+
   const chkDrive = $('#chk-drive-sync');
   if (chkDrive) {
     chkDrive.onchange = async () => {
@@ -5395,17 +5519,16 @@ function bindActiveViewEvents() {
   const btnCloudConnect = $('#btn-cloud-connect');
   if (btnCloudConnect) {
     btnCloudConnect.onclick = async () => {
-      const odInp = $('#inp-onedrive-client-id');
-      if (odInp) {
-        app.settings.oneDriveClientId = odInp.value.trim();
-        await saveSettings();
-      }
       const prov = getActiveCloudProvider();
+      if (prov.id === 'googleDrive') {
+        openSyncProgressModal({ interactive: true });
+        return;
+      }
+      if (prov.id === 'oneDrive') {
+        await connectOneDriveAccount();
+        return;
+      }
       try {
-        if (prov.id === 'googleDrive') {
-          await syncAllWithGoogle({ interactive: true });
-          return;
-        }
         await prov.connect(app.settings);
         if (app.settings.demoMode) {
           app.settings.demoMode = false;

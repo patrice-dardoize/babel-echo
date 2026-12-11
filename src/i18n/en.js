@@ -83,7 +83,7 @@ export const en = {
   settingsInstallTitle: 'Install the App',
   settingsInstallSub: 'Install Babel Echo as a PWA on Windows (Edge / Chrome) or scan this QR code from your Android phone.',
   settingsGoogleTitle: 'Accounts & Sync',
-  settingsGoogleSub: 'A single Google account connects your Google Calendars (including the dedicated Babel Echo calendar), Google Contacts, and Drive sync between Windows and Android.',
+  settingsGoogleSub: 'Connect a Google or Microsoft OneDrive account to sync your calendars, contacts, and settings across Windows and Android.',
   settingsAppearanceTitle: 'Appearance',
   settingsAppearanceSub: 'Customize interface style, theme, display mode, accent tint, zoom, language, and wallpaper.',
   uiStyleLbl: 'Interface style',
