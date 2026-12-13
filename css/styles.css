@@ -969,20 +969,68 @@ a { color: inherit; text-decoration: none; }
 
 /* Status Badges */
 .state-badge {
-  padding: 4px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px;
   border-radius: var(--radius-pill);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
   flex-shrink: 0;
+  background: rgba(15, 23, 42, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #f8fafc;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
 }
-.state-badge.to_prepare { background: rgba(255, 255, 255, 0.12); border: 1px solid var(--glass-border); }
-.state-badge.prepared { background: rgba(56, 189, 248, 0.24); border: 1px solid rgba(56, 189, 248, 0.65); color: #bae6fd; }
-.state-badge.sent { background: rgba(16, 185, 129, 0.22); border: 1px solid rgba(52, 211, 153, 0.6); color: #a7f3d0; }
-.state-badge.warn { background: rgba(245, 158, 11, 0.22); border: 1px solid rgba(251, 191, 36, 0.6); color: #fde68a; }
-:root[data-theme="light"] .state-badge.prepared { color: #0369a1; }
-:root[data-theme="light"] .state-badge.sent { color: #047857; }
-:root[data-theme="light"] .state-badge.warn { color: #b45309; }
+.state-badge.to_prepare {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  color: #e2e8f0;
+}
+.state-badge.prepared {
+  background: linear-gradient(rgba(14, 165, 233, 0.28), rgba(14, 165, 233, 0.28)), rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(56, 189, 248, 0.80);
+  color: #e0f2fe;
+}
+.state-badge.sent {
+  background: linear-gradient(rgba(16, 185, 129, 0.30), rgba(16, 185, 129, 0.30)), rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(52, 211, 153, 0.82);
+  color: #ecfdf5;
+}
+.state-badge.warn {
+  background: linear-gradient(rgba(245, 158, 11, 0.28), rgba(245, 158, 11, 0.28)), rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(251, 191, 36, 0.80);
+  color: #fef3c7;
+}
+:root[data-theme="light"] .state-badge {
+  background: rgba(255, 255, 255, 0.95);
+  border-color: rgba(15, 23, 42, 0.22);
+  color: #0f172a;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.09);
+}
+:root[data-theme="light"] .state-badge.to_prepare {
+  background: rgba(255, 255, 255, 0.95);
+  border-color: rgba(15, 23, 42, 0.22);
+  color: #334155;
+}
+:root[data-theme="light"] .state-badge.prepared {
+  background: linear-gradient(rgba(14, 165, 233, 0.16), rgba(14, 165, 233, 0.16)), rgba(255, 255, 255, 0.96);
+  border-color: rgba(2, 132, 199, 0.58);
+  color: #075985;
+}
+:root[data-theme="light"] .state-badge.sent {
+  background: linear-gradient(rgba(16, 185, 129, 0.16), rgba(16, 185, 129, 0.16)), rgba(255, 255, 255, 0.96);
+  border-color: rgba(5, 150, 105, 0.58);
+  color: #065f46;
+}
+:root[data-theme="light"] .state-badge.warn {
+  background: linear-gradient(rgba(245, 158, 11, 0.18), rgba(245, 158, 11, 0.18)), rgba(255, 255, 255, 0.96);
+  border-color: rgba(217, 119, 6, 0.58);
+  color: #92400e;
+}
 
 /* Contact Link Strip */
 .contact-strip {
