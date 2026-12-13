@@ -103,6 +103,7 @@ export const DEFAULT_SETTINGS = {
   enabledDirectories: { app: true, google: true, phone: true },
   sourcePriority: ['app', 'google', 'phone'],
   selectedGoogleGroupIds: null, // null = all Google contact groups kept; string[] = explicit subset
+  activeContactMonths: 2, // months window for "active contacts" filter (1..24)
   googleClientId: APP_CONFIG.googleClientId,
   oneDriveClientId: '',
   storageProvider: 'googleDrive', // 'googleDrive' | 'oneDrive' | 'localOnly' (extensible via storageRegistry)

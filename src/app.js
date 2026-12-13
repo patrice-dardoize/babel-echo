@@ -155,6 +155,7 @@ const app = {
   search: '',
   contactSourceFilter: 'all', // all | google | phone | app
   contactGoogleGroupFilter: 'all', // all | Google contactGroup resourceName
+  contactOnlyActive: false,
   contactSearch: '',
   activeTemplateId: null,
   syncing: false,
@@ -247,6 +248,7 @@ function buildDrivePayload() {
       selectedGoogleGroupIds: Array.isArray(app.settings.selectedGoogleGroupIds)
         ? [...app.settings.selectedGoogleGroupIds]
         : null,
+      activeContactMonths: getActiveContactMonths(),
       horizon: app.settings.horizon || 'week',
       defaultDurationMin: app.settings.defaultDurationMin || 60,
       lang: app.settings.lang || 'auto',
@@ -308,6 +310,9 @@ function applyMergedCloudPayload(merged) {
     if (prefs.selectedGoogleGroupIds === null || Array.isArray(prefs.selectedGoogleGroupIds)) {
       app.settings.selectedGoogleGroupIds =
         prefs.selectedGoogleGroupIds === null ? null : [...prefs.selectedGoogleGroupIds];
+    }
+    if (Number.isFinite(Number(prefs.activeContactMonths))) {
+      app.settings.activeContactMonths = Math.max(1, Math.min(24, Math.round(Number(prefs.activeContactMonths))));
     }
     if (prefs.horizon) app.settings.horizon = prefs.horizon;
     if (prefs.defaultDurationMin) app.settings.defaultDurationMin = prefs.defaultDurationMin;
@@ -554,6 +559,22 @@ function filterGoogleContactsBySelectedGroups(rawGoogleContacts = []) {
   const keptSet = new Set(getEffectiveSelectedGoogleGroupIds());
   if (!keptSet.size) return [];
   return rawGoogleContacts.filter((c) => Array.isArray(c.groupIds) && c.groupIds.some((gid) => keptSet.has(gid)));
+}
+
+function getActiveContactMonths() {
+  const n = Math.round(Number(app.settings?.activeContactMonths));
+  return Number.isFinite(n) && n >= 1 ? Math.min(24, n) : 2;
+}
+
+function getActiveContactCutoffDate(months = getActiveContactMonths()) {
+  const m = Math.max(1, Math.min(24, Math.round(Number(months) || 2)));
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth() - m, now.getDate(), 0, 0, 0, 0);
+}
+
+function isContactRecentlyActive(rdvStat, cutoffTs = getActiveContactCutoffDate().getTime()) {
+  if (!rdvStat || !Number.isFinite(rdvStat.lastPastTs) || rdvStat.lastPastTs <= 0) return false;
+  return rdvStat.lastPastTs >= cutoffTs;
 }
 
 function getMergedContacts() {
@@ -860,7 +881,10 @@ async function syncAllWithGoogle({ interactive = false, onProgress = null } = {}
 
     // 3. Fetch events from the single active synced calendar (past 365d for Contacts history + 16d ahead)
     report({ index: 2, state: 'active', badge: 'Chargement…' });
-    app.store.googleEventsCache = await fetchUpcomingGoogleEvents([activeCal], { daysAhead: 16, daysBack: 365 });
+    app.store.googleEventsCache = await fetchUpcomingGoogleEvents([activeCal], {
+      daysAhead: 16,
+      daysBack: Math.max(365, getActiveContactMonths() * 31)
+    });
     const startTodayMs = new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate()).getTime();
     const upcomingCount = app.store.googleEventsCache.filter((ev) => new Date(ev.start).getTime() >= startTodayMs).length;
     const evCount = upcomingCount;
@@ -1776,8 +1800,14 @@ function renderContactsView() {
     app.contactSourceFilter = 'all';
   }
 
-  const all = getMergedContacts();
-  const rdvStatsByContact = getContactAppointmentStats(all);
+  const allMerged = getMergedContacts();
+  const rdvStatsByContact = getContactAppointmentStats(allMerged);
+  const activeMonths = getActiveContactMonths();
+  const activeCutoffTs = getActiveContactCutoffDate(activeMonths).getTime();
+  const all = app.contactOnlyActive
+    ? allMerged.filter((c) => isContactRecentlyActive(rdvStatsByContact.get(c.id), activeCutoffTs))
+    : allMerged;
+
   const googleContactsInAll = all.filter((c) => c.source === 'google');
   const keptGroupSet = new Set(getEffectiveSelectedGoogleGroupIds());
   const googleGroups = (enabledDirs.google ? app.store.googleContactGroupsCache || [] : [])
@@ -1794,6 +1824,20 @@ function renderContactsView() {
     app.contactGoogleGroupFilter = 'all';
   }
   const activeGoogleGroup = googleGroups.find((g) => g.id === app.contactGoogleGroupFilter) || null;
+
+  const scopedBeforeActiveToggle = allMerged.filter((c) => {
+    if (app.contactSourceFilter !== 'all' && c.source !== app.contactSourceFilter) return false;
+    if (app.contactGoogleGroupFilter !== 'all') {
+      const isGoogle = c.source === 'google' || c.otherSources?.includes('google');
+      if (!isGoogle || !Array.isArray(c.groupIds) || !c.groupIds.includes(app.contactGoogleGroupFilter)) {
+        return false;
+      }
+    }
+    return true;
+  });
+  const recentlyActiveCount = scopedBeforeActiveToggle.filter((c) =>
+    isContactRecentlyActive(rdvStatsByContact.get(c.id), activeCutoffTs)
+  ).length;
 
   const counts = {
     all: all.length,
@@ -1875,6 +1919,8 @@ function renderContactsView() {
             return `<button type="button" class="glass-btn glass-btn-sm ${app.contactSourceFilter === id ? 'glass-btn-active' : ''}" data-cfilter="${id}" title="Priorité n°${idx + 1}">${medal} ${def.icon} ${escapeHtml(t(def.nameKey))} (${counts[id]})</button>`;
           })
           .join('')}
+        <span style="width:1px;height:18px;background:var(--glass-border);margin:0 2px;display:inline-block;" aria-hidden="true"></span>
+        <button type="button" class="glass-btn glass-btn-sm ${app.contactOnlyActive ? 'glass-btn-active' : ''}" data-toggle-contact-active aria-pressed="${app.contactOnlyActive ? 'true' : 'false'}" title="Contacts ayant eu au moins 1 RDV sur les ${activeMonths} derniers mois (configurable dans Paramètres → Répertoires)">⚡ Actifs (${recentlyActiveCount})</button>
       </div>
       <input id="inp-contact-search" type="search" class="glass-input search-input" value="${escapeHtml(app.contactSearch)}" placeholder="Rechercher nom, numéro…" />
     </div>
@@ -1882,7 +1928,18 @@ function renderContactsView() {
     <div class="contacts-grid-${app.settings.viewMode || 'cards'}">
       ${
         !filtered.length
-          ? `<div class="glass-panel" style="padding:32px;text-align:center;color:var(--text-muted);grid-column:1/-1;">Aucun contact trouvé.</div>`
+          ? `<div class="glass-panel" style="padding:32px;text-align:center;color:var(--text-muted);grid-column:1/-1;display:flex;flex-direction:column;align-items:center;gap:10px;">
+              <div>${
+                app.contactOnlyActive
+                  ? `Aucun contact actif (au moins 1 RDV au cours des ${activeMonths} derniers mois) pour ce filtre.`
+                  : 'Aucun contact trouvé.'
+              }</div>
+              ${
+                app.contactOnlyActive
+                  ? `<button type="button" class="glass-btn glass-btn-sm" data-toggle-contact-active>Afficher tous les contacts</button>`
+                  : ''
+              }
+            </div>`
           : filtered
               .map((c) => {
                 const viewMode = app.settings.viewMode || 'cards';
@@ -2554,6 +2611,49 @@ function renderSettingsView() {
               : `<p class="settings-desc">En cas de contact présent dans plusieurs répertoires actifs, la médaille 🥇 prévaut sur 🥈 puis 🥉. Changer une médaille ajuste automatiquement les autres.</p>`
           }
         </div>
+
+        ${(() => {
+          const curMonths = getActiveContactMonths();
+          const cutoffDate = getActiveContactCutoffDate(curMonths);
+          const cutoffFr = new Intl.DateTimeFormat(getLang() === 'en' ? 'en-US' : 'fr-FR', {
+            day: '2-digit',
+            month: '2-digit',
+            year: 'numeric'
+          }).format(cutoffDate);
+          const mergedAll = getMergedContacts();
+          const statsAll = getContactAppointmentStats(mergedAll);
+          const activeCnt = mergedAll.filter((c) =>
+            isContactRecentlyActive(statsAll.get(c.id), cutoffDate.getTime())
+          ).length;
+          const presets = [1, 2, 3, 6, 12];
+          return `
+            <div class="glass-card settings-subcard">
+              <div class="field-row" style="align-items:flex-start;">
+                <div>
+                  <strong style="font-size:13.5px;">⚡ Contacts actifs</strong>
+                  <p class="settings-desc" style="margin-top:3px;">Définit la période sur laquelle un contact doit avoir eu au moins un rendez-vous passé pour être considéré comme actif.</p>
+                </div>
+                <span class="state-badge" style="flex-shrink:0;">${activeCnt} / ${mergedAll.length} actifs</span>
+              </div>
+
+              <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+                ${presets
+                  .map(
+                    (m) => `
+                  <button type="button" class="glass-btn glass-btn-sm ${curMonths === m ? 'glass-btn-active' : ''}" data-set-active-months="${m}">${m} mois</button>`
+                  )
+                  .join('')}
+                <label style="display:inline-flex;align-items:center;gap:6px;margin-left:auto;font-size:12.5px;color:var(--text-muted);">
+                  <span>Personnalisé :</span>
+                  <input id="inp-active-months" type="number" min="1" max="24" value="${curMonths}" class="glass-input mono" style="width:66px;padding:5px 8px;text-align:center;font-size:12.5px;" />
+                  <span>mois</span>
+                </label>
+              </div>
+
+              <p class="settings-desc">Utilisé par le filtre <strong>⚡ Actifs</strong> dans l’écran Contacts (au moins 1 RDV passé depuis le <strong>${escapeHtml(cutoffFr)}</strong>).</p>
+            </div>
+          `;
+        })()}
       </section>
     `;
   } else if (app.settingsTab === 'matching') {
@@ -5105,6 +5205,12 @@ function bindActiveViewEvents() {
       renderApp();
     };
   });
+  $$('[data-toggle-contact-active]').forEach((btn) => {
+    btn.onclick = () => {
+      app.contactOnlyActive = !app.contactOnlyActive;
+      renderApp();
+    };
+  });
 
   const cntSearch = $('#inp-contact-search');
   if (cntSearch) {
@@ -5801,6 +5907,27 @@ function bindActiveViewEvents() {
       openGoogleGroupsModal();
     };
   });
+
+  $$('[data-set-active-months]').forEach((btn) => {
+    btn.onclick = async () => {
+      const m = Math.max(1, Math.min(24, Math.round(Number(btn.dataset.setActiveMonths) || 2)));
+      app.settings.activeContactMonths = m;
+      await saveSettings({ pushCloud: true });
+      showToast(`Contacts actifs : au moins 1 RDV sur les ${m} derniers mois ✓`);
+      renderApp();
+    };
+  });
+
+  const inpActiveMonths = $('#inp-active-months');
+  if (inpActiveMonths) {
+    inpActiveMonths.onchange = async (e) => {
+      const m = Math.max(1, Math.min(24, Math.round(Number(e.target.value) || 2)));
+      app.settings.activeContactMonths = m;
+      await saveSettings({ pushCloud: true });
+      showToast(`Contacts actifs : au moins 1 RDV sur les ${m} derniers mois ✓`);
+      renderApp();
+    };
+  }
 
   $$('[data-set-dir-rank]').forEach((btn) => {
     btn.onclick = async (e) => {
