@@ -3,17 +3,46 @@ import { googleApiFetch } from './googleAuth.js';
 
 const PEOPLE_API = 'https://people.googleapis.com/v1/people/me/connections';
 const CONTACT_GROUPS_API = 'https://people.googleapis.com/v1/contactGroups';
+const CONTACT_GROUPS_BATCH_API = 'https://people.googleapis.com/v1/contactGroups:batchGet';
+
+const EXCLUDED_SYSTEM_GROUPS = new Set([
+  'contactGroups/myContacts',
+  'contactGroups/all',
+  'contactGroups/blocked',
+  'contactGroups/chatBuddies'
+]);
+
+const SYSTEM_GROUP_LABELS = {
+  'contactGroups/starred': 'Favoris',
+  'contactGroups/friends': 'Amis',
+  'contactGroups/family': 'Famille',
+  'contactGroups/coworkers': 'Collègues'
+};
+
+function formatGroupEntry(g) {
+  if (!g?.resourceName) return null;
+  if (g.metadata?.deleted) return null;
+  if (EXCLUDED_SYSTEM_GROUPS.has(g.resourceName)) return null;
+  const isSystem = g.groupType === 'SYSTEM_CONTACT_GROUP' || Boolean(SYSTEM_GROUP_LABELS[g.resourceName]);
+  const fallbackName = SYSTEM_GROUP_LABELS[g.resourceName] || g.formattedName || g.name || 'Groupe';
+  return {
+    id: g.resourceName,
+    name: SYSTEM_GROUP_LABELS[g.resourceName] || g.formattedName || g.name || fallbackName,
+    groupType: g.groupType || (isSystem ? 'SYSTEM_CONTACT_GROUP' : 'USER_CONTACT_GROUP'),
+    memberCount: Number(g.memberCount || 0),
+    isSystem
+  };
+}
 
 export async function fetchGoogleContactGroups() {
-  const groups = [];
+  const byId = new Map();
   let pageToken = '';
   let safety = 0;
 
-  while (safety < 5) {
+  while (safety < 20) {
     safety++;
     const params = new URLSearchParams({
-      pageSize: '200',
-      groupFields: 'name,groupType,memberCount'
+      pageSize: '1000'
     });
     if (pageToken) params.set('pageToken', pageToken);
 
@@ -22,24 +51,78 @@ export async function fetchGoogleContactGroups() {
     const data = await res.json();
 
     for (const g of data.contactGroups || []) {
-      if (!g?.resourceName) continue;
-      const isUserGroup = g.groupType === 'USER_CONTACT_GROUP';
-      const isStarred = g.resourceName === 'contactGroups/starred' && Number(g.memberCount || 0) > 0;
-      if (!isUserGroup && !isStarred) continue;
-
-      groups.push({
-        id: g.resourceName,
-        name: isStarred ? 'Favoris' : g.formattedName || g.name || 'Groupe',
-        groupType: g.groupType || 'USER_CONTACT_GROUP',
-        memberCount: Number(g.memberCount || 0)
-      });
+      const entry = formatGroupEntry(g);
+      if (!entry) continue;
+      byId.set(entry.id, entry);
     }
 
     if (!data.nextPageToken) break;
     pageToken = data.nextPageToken;
   }
 
-  return groups.sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
+  return Array.from(byId.values())
+    .filter((g) => !g.isSystem || g.memberCount > 0)
+    .map(({ isSystem, ...rest }) => rest)
+    .sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
+}
+
+/**
+ * Ensures any non-excluded Google contact group referenced in contacts' memberships
+ * (including system groups like Amis/Famille/Collègues/Favoris whose memberCount may be omitted)
+ * is present and properly named.
+ */
+export async function reconcileGoogleContactGroups(groups = [], contacts = []) {
+  const byId = new Map();
+  for (const g of groups || []) {
+    if (g?.id && !EXCLUDED_SYSTEM_GROUPS.has(g.id)) {
+      byId.set(g.id, { ...g });
+    }
+  }
+
+  const missingIds = new Set();
+  for (const c of contacts || []) {
+    for (const gid of c.groupIds || []) {
+      if (!gid || EXCLUDED_SYSTEM_GROUPS.has(gid) || byId.has(gid)) continue;
+      missingIds.add(gid);
+    }
+  }
+
+  if (missingIds.size > 0) {
+    const ids = Array.from(missingIds);
+    for (let i = 0; i < ids.length; i += 200) {
+      const chunk = ids.slice(i, i + 200);
+      try {
+        const params = new URLSearchParams();
+        chunk.forEach((rn) => params.append('resourceNames', rn));
+        const res = await googleApiFetch(`${CONTACT_GROUPS_BATCH_API}?${params.toString()}`);
+        if (res.ok) {
+          const data = await res.json();
+          for (const item of data.responses || []) {
+            const entry = formatGroupEntry(item?.contactGroup);
+            if (!entry) continue;
+            const { isSystem, ...rest } = entry;
+            byId.set(rest.id, rest);
+          }
+        }
+      } catch (err) {
+        console.warn('Google Contact Groups batchGet warning:', err);
+      }
+    }
+
+    // Fallback for any known system group still missing
+    for (const gid of ids) {
+      if (!byId.has(gid) && SYSTEM_GROUP_LABELS[gid]) {
+        byId.set(gid, {
+          id: gid,
+          name: SYSTEM_GROUP_LABELS[gid],
+          groupType: 'SYSTEM_CONTACT_GROUP',
+          memberCount: 0
+        });
+      }
+    }
+  }
+
+  return Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
 }
 
 export async function fetchGoogleContacts(defaultCountryCode = '+33') {
@@ -47,11 +130,11 @@ export async function fetchGoogleContacts(defaultCountryCode = '+33') {
   let pageToken = '';
   let safety = 0;
 
-  while (safety < 10) {
+  while (safety < 20) {
     safety++;
     const params = new URLSearchParams({
       personFields: 'names,phoneNumbers,emailAddresses,biographies,memberships',
-      pageSize: '500'
+      pageSize: '1000'
     });
     if (pageToken) params.set('pageToken', pageToken);
 

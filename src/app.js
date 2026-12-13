@@ -55,7 +55,11 @@ import {
   listGoogleCalendars,
   updateGoogleCalendarEvent
 } from './services/googleCalendar.js';
-import { fetchGoogleContactGroups, fetchGoogleContacts } from './services/googleContacts.js';
+import {
+  fetchGoogleContactGroups,
+  fetchGoogleContacts,
+  reconcileGoogleContactGroups
+} from './services/googleContacts.js';
 import { getOneDriveSession } from './services/oneDriveSync.js';
 import {
   attachAddressAutocomplete,
@@ -839,13 +843,14 @@ async function syncAllWithGoogle({ interactive = false, onProgress = null } = {}
     // 4. Fetch Google Contacts & Contact Groups
     report({ index: 3, state: 'active', badge: 'Import…' });
     try {
-      const [gContacts, gGroups] = await Promise.all([
+      const [gContacts, rawGroups] = await Promise.all([
         fetchGoogleContacts(app.settings.defaultCountryCode),
         fetchGoogleContactGroups().catch((err) => {
           console.warn('Google Contact Groups fetch warning:', err);
           return app.store.googleContactGroupsCache || [];
         })
       ]);
+      const gGroups = await reconcileGoogleContactGroups(rawGroups, gContacts);
       app.store.googleContactsCache = gContacts;
       app.store.googleContactGroupsCache = gGroups;
     } catch (err) {
