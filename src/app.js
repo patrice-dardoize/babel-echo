@@ -1742,7 +1742,7 @@ function renderContactsView() {
 
   const all = getMergedContacts();
   const rdvStatsByContact = getContactAppointmentStats(all);
-  const googleContactsInAll = all.filter((c) => c.source === 'google' || c.otherSources?.includes('google'));
+  const googleContactsInAll = all.filter((c) => c.source === 'google');
   const googleGroups = (enabledDirs.google ? app.store.googleContactGroupsCache || [] : []).map((g) => ({
     ...g,
     matchedCount: googleContactsInAll.filter((c) => Array.isArray(c.groupIds) && c.groupIds.includes(g.id)).length
@@ -1755,10 +1755,6 @@ function renderContactsView() {
     app.contactGoogleGroupFilter = 'all';
   }
   const activeGoogleGroup = googleGroups.find((g) => g.id === app.contactGoogleGroupFilter) || null;
-  const showGoogleGroupDd =
-    enabledDirs.google &&
-    googleGroups.length > 0 &&
-    (app.contactSourceFilter === 'all' || app.contactSourceFilter === 'google');
 
   const counts = {
     all: all.length,
@@ -1799,36 +1795,44 @@ function renderContactsView() {
           .map((id, idx) => {
             const def = DIRECTORY_DEFS.find((d) => d.id === id);
             const medal = medals[idx] || '';
-            return `<button type="button" class="glass-btn glass-btn-sm ${app.contactSourceFilter === id ? 'glass-btn-active' : ''}" data-cfilter="${id}" title="Priorité n°${idx + 1}">${medal} ${def.icon} ${escapeHtml(t(def.nameKey))} (${counts[id]})</button>`;
-          })
-          .join('')}
-        ${
-          showGoogleGroupDd
-            ? `<div class="glass-dd" style="min-width:190px;">
-                <button type="button" data-dd-toggle="googleGroup" class="glass-dd-btn ${activeGoogleGroup ? 'is-accent-active' : ''}" style="padding:6px 10px;font-size:12px;" title="Filtrer les contacts Google par groupe">
-                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">🏷 ${activeGoogleGroup ? `${escapeHtml(activeGoogleGroup.name)} (${activeGoogleGroup.matchedCount})` : 'Tous les groupes Google'}</span>
-                  <span style="opacity:0.75;">▾</span>
-                </button>
+            if (id === 'google' && googleGroups.length > 0) {
+              const isGoogleActive = app.contactSourceFilter === 'google';
+              const isDdOpen = app.openDropdown === 'googleGroup';
+              const labelHtml =
+                isGoogleActive && activeGoogleGroup
+                  ? `${medal} ${def.icon} ${escapeHtml(t(def.nameKey))} · <span class="glass-split-group-name">${escapeHtml(activeGoogleGroup.name)}</span> (${activeGoogleGroup.matchedCount})`
+                  : `${medal} ${def.icon} ${escapeHtml(t(def.nameKey))} (${counts[id]})`;
+              const mainTitle =
+                isGoogleActive && activeGoogleGroup
+                  ? `Priorité n°${idx + 1} · Groupe « ${activeGoogleGroup.name} » (cliquer pour afficher tous les contacts Google)`
+                  : `Priorité n°${idx + 1} · Tous les contacts Google`;
+              return `<div class="glass-dd" style="display:inline-flex;">
+                <div class="glass-split-btn ${isGoogleActive ? 'is-active' : ''}">
+                  <button type="button" class="glass-btn glass-btn-sm glass-split-main ${isGoogleActive ? 'glass-btn-active' : ''}" data-cfilter="google" title="${escapeHtml(mainTitle)}">${labelHtml}</button>
+                  <button type="button" class="glass-btn glass-btn-sm glass-split-caret ${isGoogleActive ? 'glass-btn-active' : ''} ${isDdOpen ? 'is-open' : ''}" data-dd-toggle="googleGroup" aria-label="Filtrer par groupe Google" aria-expanded="${isDdOpen ? 'true' : 'false'}" title="Choisir un groupe de contacts Google"><span class="split-chevron">▾</span></button>
+                </div>
                 ${
-                  app.openDropdown === 'googleGroup'
-                    ? `<div class="glass-dd-menu" style="min-width:220px;">
-                        <button type="button" class="glass-dd-item ${app.contactGoogleGroupFilter === 'all' ? 'active' : ''}" data-dd-pick="googleGroup" data-dd-val="all">
-                          <span>Tous les groupes Google (${counts.google})</span>${app.contactGoogleGroupFilter === 'all' ? '<span>✓</span>' : ''}
+                  isDdOpen
+                    ? `<div class="glass-dd-menu" style="left:0;right:auto;min-width:220px;max-width:min(290px,85vw);">
+                        <button type="button" class="glass-dd-item ${isGoogleActive && app.contactGoogleGroupFilter === 'all' ? 'active' : ''}" data-dd-pick="googleGroup" data-dd-val="all">
+                          <span>Tous les contacts Google (${counts.google})</span>${isGoogleActive && app.contactGoogleGroupFilter === 'all' ? '<span>✓</span>' : ''}
                         </button>
                         ${googleGroups
                           .map(
                             (g) => `
-                          <button type="button" class="glass-dd-item ${app.contactGoogleGroupFilter === g.id ? 'active' : ''}" data-dd-pick="googleGroup" data-dd-val="${escapeHtml(g.id)}">
-                            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">🏷 ${escapeHtml(g.name)} (${g.matchedCount})</span>${app.contactGoogleGroupFilter === g.id ? '<span>✓</span>' : ''}
+                          <button type="button" class="glass-dd-item ${isGoogleActive && app.contactGoogleGroupFilter === g.id ? 'active' : ''}" data-dd-pick="googleGroup" data-dd-val="${escapeHtml(g.id)}">
+                            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">🏷 ${escapeHtml(g.name)} (${g.matchedCount})</span>${isGoogleActive && app.contactGoogleGroupFilter === g.id ? '<span>✓</span>' : ''}
                           </button>`
                           )
                           .join('')}
                       </div>`
                     : ''
                 }
-              </div>`
-            : ''
-        }
+              </div>`;
+            }
+            return `<button type="button" class="glass-btn glass-btn-sm ${app.contactSourceFilter === id ? 'glass-btn-active' : ''}" data-cfilter="${id}" title="Priorité n°${idx + 1}">${medal} ${def.icon} ${escapeHtml(t(def.nameKey))} (${counts[id]})</button>`;
+          })
+          .join('')}
       </div>
       <input id="inp-contact-search" type="search" class="glass-input search-input" value="${escapeHtml(app.contactSearch)}" placeholder="Rechercher nom, numéro…" />
     </div>
@@ -4940,9 +4944,8 @@ function bindActiveViewEvents() {
   $$('[data-cfilter]').forEach((btn) => {
     btn.onclick = () => {
       app.contactSourceFilter = btn.dataset.cfilter;
-      if (app.contactSourceFilter !== 'google') {
-        app.contactGoogleGroupFilter = 'all';
-      }
+      app.contactGoogleGroupFilter = 'all';
+      app.openDropdown = null;
       renderApp();
     };
   });
@@ -5557,8 +5560,8 @@ function bindActiveViewEvents() {
         await saveSettings({ pushCloud: true });
         renderApp();
       } else if (kind === 'googleGroup') {
+        app.contactSourceFilter = 'google';
         app.contactGoogleGroupFilter = val;
-        if (val !== 'all') app.contactSourceFilter = 'google';
         renderApp();
       } else if (kind === 'calendar') {
         app.settings.calendarSource = 'google';

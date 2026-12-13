@@ -1152,6 +1152,53 @@ a { color: inherit; text-decoration: none; }
   color: var(--pill-active-text);
   font-weight: 600;
 }
+.glass-split-btn {
+  display: inline-flex;
+  align-items: stretch;
+  position: relative;
+  border-radius: var(--radius-md);
+}
+.glass-split-btn.is-active {
+  box-shadow: 0 2px 10px var(--accent-ring);
+}
+.glass-split-btn .glass-btn {
+  box-shadow: none;
+}
+.glass-split-btn .glass-btn:hover,
+.glass-split-btn .glass-btn.is-open {
+  position: relative;
+  z-index: 2;
+}
+.glass-split-btn .glass-split-main {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.glass-split-btn .glass-split-caret {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  margin-left: -1px;
+  padding-left: 7px;
+  padding-right: 7px;
+  min-width: 26px;
+}
+.glass-split-btn .glass-split-caret .split-chevron {
+  display: inline-block;
+  font-size: 11px;
+  line-height: 1;
+  opacity: 0.85;
+  transition: transform 0.15s ease;
+}
+.glass-split-btn .glass-split-caret.is-open .split-chevron {
+  transform: rotate(180deg);
+}
+.glass-split-btn .glass-split-group-name {
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+  vertical-align: bottom;
+}
 .contact-card-actions {
   display: flex;
   flex-wrap: wrap;
