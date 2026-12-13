@@ -68,12 +68,6 @@
         <!-- Liquid Glass Period Dropdown (Full button on Desktop, Duration Icon on Mobile) -->
         <div id="topbar-horizon-dd" class="glass-dd"></div>
 
-        <!-- + Nouveau RDV on Desktop, compact + icon on Mobile -->
-        <button id="btn-top-new-rdv" class="glass-btn glass-btn-primary top-new-rdv-btn" type="button" title="Nouveau rendez-vous">
-          <span class="top-new-rdv-plus">+</span>
-          <span id="lbl-top-new-rdv" class="hide-mobile">Nouveau RDV</span>
-        </button>
-
         <!-- Google Account Avatar (retained even when paused/disconnected with Pause overlay; click syncs or reconnects+syncs) -->
         <button id="btn-google-avatar" class="avatar-sync-btn is-paused" type="button" title="Compte Google — Cliquer pour connecter / synchroniser">
           <span id="avatar-img-clip" class="avatar-img-clip"></span>
@@ -136,6 +130,16 @@
       </main>
     </div>
   </div>
+
+  <!-- Floating Action Buttons (viewport-fixed bottom-right, screen-specific) -->
+  <button id="fab-new-rdv" class="fab-action hidden" type="button" title="Nouveau rendez-vous" aria-label="Nouveau rendez-vous">
+    <span class="fab-plus" aria-hidden="true">+</span>
+    <span class="fab-label">Nouveau RDV</span>
+  </button>
+  <button id="fab-new-contact" class="fab-action hidden" type="button" title="Nouveau contact" aria-label="Nouveau contact">
+    <span class="fab-plus" aria-hidden="true">+</span>
+    <span class="fab-label">Nouveau contact</span>
+  </button>
 
   <!-- Generic Modal Container -->
   <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">

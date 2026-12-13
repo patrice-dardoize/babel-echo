@@ -56,6 +56,7 @@ import {
   updateGoogleCalendarEvent
 } from './services/googleCalendar.js';
 import {
+  createGoogleContact,
   fetchGoogleContactGroups,
   fetchGoogleContacts,
   reconcileGoogleContactGroups
@@ -991,7 +992,6 @@ function renderShellChrome() {
   $('#brand-title').textContent = t('appTitle');
   $('#brand-subtitle').textContent = t('appSubtitle');
   $('#lbl-nav-title').textContent = t('navTitle');
-  $('#lbl-top-new-rdv').textContent = t('btnNewRdvShort');
 
   // Liquid Glass Period Dropdown (Full button on Desktop, Duration Icon on Mobile)
   const horizonOpts = [
@@ -1195,6 +1195,18 @@ function renderShellChrome() {
 
   if (appBody) {
     appBody.classList.toggle('hidden', isMobMenuOpen);
+  }
+  const fabNewRdv = $('#fab-new-rdv');
+  if (fabNewRdv) {
+    const showRdvFab = app.nav === 'agenda' && !isMobMenuOpen;
+    fabNewRdv.classList.toggle('hidden', !showRdvFab);
+    const activeCal = getActiveCalendar();
+    fabNewRdv.title = `Nouveau rendez-vous — Calendrier : ${activeCal?.summary || 'Babel Echo'}`;
+  }
+  const fabNewContact = $('#fab-new-contact');
+  if (fabNewContact) {
+    const showContactFab = app.nav === 'contacts' && !isMobMenuOpen;
+    fabNewContact.classList.toggle('hidden', !showContactFab);
   }
   if (mobOverlay) {
     mobOverlay.classList.toggle('hidden', !isMobMenuOpen);
@@ -1552,67 +1564,8 @@ function renderAgendaView() {
     groups.get(key).items.push(item);
   }
 
-  const activeCalName = activeCal?.summary || 'Babel Echo';
-  const activeCalColor = activeCal?.backgroundColor || '#10b981';
-  const session = getGoogleSession();
-  const odConnected = Boolean(getStorageProvider('oneDrive')?.isConnected());
-  const calModeNote = session.connected && !app.settings.demoMode
-    ? ''
-    : odConnected
-      ? ' (sauvé sur OneDrive)'
-      : ' (local)';
-  const calLabelHtml = `
-    <span style="display:inline-flex;align-items:center;gap:6px;font-weight:700;color:var(--text-main);">
-      <span class="cal-dot" style="background:${escapeHtml(activeCalColor)}"></span>
-      <span>${escapeHtml(activeCalName)}${calModeNote}</span>
-    </span>`;
-
-  const addBadgeCard =
-    viewMode === 'compact'
-      ? `
-        <button id="btn-agenda-new-rdv" type="button" class="glass-card agenda-compact-row agenda-add-card">
-          <div style="display:flex;align-items:center;gap:9px;min-width:0;">
-            <span class="agenda-add-plus agenda-add-plus-sm">+</span>
-            <strong style="font-size:13.5px;">Nouveau rendez-vous</strong>
-          </div>
-          <div style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-muted);flex-shrink:0;">
-            <span>Calendrier :</span>
-            ${calLabelHtml}
-          </div>
-        </button>`
-      : viewMode === 'cards'
-        ? `
-          <button id="btn-agenda-new-rdv" type="button" class="glass-card agenda-card agenda-add-card">
-            <span class="agenda-add-plus agenda-add-plus-lg">+</span>
-            <div style="display:flex;flex-direction:column;gap:4px;align-items:center;">
-              <div style="font-weight:700;font-size:14.5px;">Nouveau rendez-vous</div>
-              <div style="font-size:12px;color:var(--text-muted);display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;">
-                <span>Création dans</span>
-                ${calLabelHtml}
-              </div>
-            </div>
-          </button>`
-        : `
-          <button id="btn-agenda-new-rdv" type="button" class="glass-card agenda-event-row agenda-add-card">
-            <div style="display:flex;align-items:center;gap:12px;min-width:0;">
-              <span class="agenda-add-plus agenda-add-plus-md">+</span>
-              <div style="min-width:0;">
-                <div style="font-weight:700;font-size:14.5px;">Nouveau rendez-vous</div>
-                <div style="font-size:12px;color:var(--text-muted);margin-top:2px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                  <span>Sera créé dans le calendrier</span>
-                  ${calLabelHtml}
-                </div>
-              </div>
-            </div>
-            <span style="font-size:12px;font-weight:600;padding:4px 10px;border-radius:9999px;background:var(--pill-active-bg);border:1px solid var(--pill-active-border);color:var(--pill-active-text);flex-shrink:0;">+ Créer</span>
-          </button>`;
-
   return `
-    <div class="agenda-grid-${viewMode}">
-      ${addBadgeCard}
-    </div>
-
-    <div>
+    <div class="has-fab-space">
       ${
         !groups.size
           ? `<div class="glass-panel" style="padding:34px;text-align:center;color:var(--text-muted);">${t('noAppointments')}</div>`
@@ -1925,7 +1878,7 @@ function renderContactsView() {
       <input id="inp-contact-search" type="search" class="glass-input search-input" value="${escapeHtml(app.contactSearch)}" placeholder="Rechercher nom, numéro…" />
     </div>
 
-    <div class="contacts-grid-${app.settings.viewMode || 'cards'}">
+    <div class="contacts-grid-${app.settings.viewMode || 'cards'} has-fab-space">
       ${
         !filtered.length
           ? `<div class="glass-panel" style="padding:32px;text-align:center;color:var(--text-muted);grid-column:1/-1;display:flex;flex-direction:column;align-items:center;gap:10px;">
@@ -1979,6 +1932,7 @@ function renderContactsView() {
                         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:3px;font-size:12.5px;color:var(--text-muted);">
                           <span class="mono">${escapeHtml(c.phoneDisplay)}</span>
                           ${c.email ? `<span class="contact-note">· ✉ ${escapeHtml(c.email)}</span>` : ''}
+                          ${c.address ? `<span class="contact-note">· 📍 ${escapeHtml(c.address)}</span>` : ''}
                           ${c.note ? `<span class="contact-note">· ${escapeHtml(c.note)}</span>` : ''}
                         </div>
                         <div style="margin-top:4px;">${formatContactRdvMeta(rdvStat, false)}</div>
@@ -2005,6 +1959,7 @@ function renderContactsView() {
                       <div style="margin-top:7px;">${formatContactRdvMeta(rdvStat, false)}</div>
                       ${renderContactGroupPills(c) ? `<div class="contact-rdv-meta-row" style="margin-top:5px;">${renderContactGroupPills(c)}</div>` : ''}
                       ${c.email ? `<div class="contact-note" style="margin-top:5px;">✉ ${escapeHtml(c.email)}</div>` : ''}
+                      ${c.address ? `<div class="contact-note" style="margin-top:4px;">📍 ${escapeHtml(c.address)}</div>` : ''}
                       ${c.note ? `<div class="contact-note" style="margin-top:4px;">${escapeHtml(c.note)}</div>` : ''}
                       ${
                         c.otherSources?.length
@@ -4718,6 +4673,11 @@ function openContactEditorModal(contactId = null, { linkToEventKey = null } = {}
       </div>
 
       <label class="field-col">
+        <span>Adresse postale (optionnelle)</span>
+        <input id="cnt-address" type="text" class="glass-input" value="${escapeHtml(existing?.address || '')}" placeholder="Ex : 14 rue des Lilas, 69003 Lyon" />
+      </label>
+
+      <label class="field-col">
         <span>Note</span>
         <input id="cnt-note" type="text" class="glass-input" value="${escapeHtml(existing?.note || '')}" />
       </label>
@@ -4754,6 +4714,7 @@ function openContactEditorModal(contactId = null, { linkToEventKey = null } = {}
       nom: $('#cnt-nom').value.trim(),
       phone: normalizePhone($('#cnt-phone').value, app.settings.defaultCountryCode),
       email: $('#cnt-email').value.trim().toLowerCase(),
+      address: ($('#cnt-address')?.value || '').trim(),
       defaultTemplateId: $('#cnt-tpl').value,
       note: $('#cnt-note').value.trim(),
       source: existingPhone ? 'phone' : 'app',
@@ -4774,6 +4735,261 @@ function openContactEditorModal(contactId = null, { linkToEventKey = null } = {}
     showToast(existing ? 'Contact mis à jour ✓' : 'Contact ajouté au répertoire Babel Echo ✓');
     renderApp();
   };
+}
+
+function openCreateContactModal() {
+  const googleSession = getGoogleSession();
+  const googleAvailable = Boolean(app.settings.demoMode || googleSession.connected);
+  let dest = googleAvailable && app.contactSourceFilter === 'google' ? 'google' : 'app';
+
+  const allGroups = app.store.googleContactGroupsCache || [];
+  const keptIds = getEffectiveSelectedGoogleGroupIds();
+  const writableGroupFilter = (g) =>
+    (g && g.groupType !== 'SYSTEM_CONTACT_GROUP') || g?.id === 'contactGroups/starred';
+  const selectableGroups = allGroups.filter(writableGroupFilter);
+  const keptSelectable = selectableGroups.filter((g) => keptIds.includes(g.id));
+  const groupChoices = keptSelectable.length ? keptSelectable : selectableGroups;
+
+  let pickedGroupIds =
+    app.contactGoogleGroupFilter !== 'all' && groupChoices.some((g) => g.id === app.contactGoogleGroupFilter)
+      ? [app.contactGoogleGroupFilter]
+      : keptSelectable.length
+        ? [keptSelectable[0].id]
+        : [];
+
+  const formValues = { prenom: '', nom: '', phone: '', email: '', address: '' };
+
+  const renderForm = () => {
+    openModal(`
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">👤 Nouveau contact</h3>
+          <p class="modal-sub">Choisissez où enregistrer ce contact puis renseignez ses coordonnées.</p>
+        </div>
+        <button type="button" class="icon-btn" id="btn-modal-close">✕</button>
+      </div>
+
+      <form id="frm-new-contact" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="field-col">
+          <span class="field-label" style="margin:0;">Répertoire de stockage</span>
+          <div class="dest-pick-grid" role="radiogroup" aria-label="Répertoire de stockage">
+            <button type="button" data-nc-dest="app" aria-pressed="${dest === 'app' ? 'true' : 'false'}" class="dest-pick-card ${dest === 'app' ? 'is-selected' : ''}">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:700;font-size:13px;">
+                <span>✦ Babel Echo</span>
+                ${dest === 'app' ? '<span>✓</span>' : ''}
+              </div>
+              <span style="font-size:11.5px;color:var(--text-muted);line-height:1.35;">Répertoire privé Babel Echo</span>
+            </button>
+            <button type="button" data-nc-dest="google" ${!googleAvailable ? 'disabled' : ''} aria-pressed="${dest === 'google' ? 'true' : 'false'}" class="dest-pick-card ${dest === 'google' ? 'is-selected' : ''}" title="${googleAvailable ? 'Enregistrer dans vos contacts Google' : 'Connectez un compte Google dans Comptes & Synchro'}">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:700;font-size:13px;">
+                <span>🔵 Google</span>
+                ${dest === 'google' ? '<span>✓</span>' : !googleAvailable ? '<span style="font-size:10.5px;color:#fbbf24;">Compte requis</span>' : ''}
+              </div>
+              <span style="font-size:11.5px;color:var(--text-muted);line-height:1.35;">${googleAvailable ? 'Enregistré dans Google Contacts' : 'Connectez un compte Google'}</span>
+            </button>
+          </div>
+        </div>
+
+        ${
+          dest === 'google' && groupChoices.length
+            ? `<div class="field-col">
+                <span class="field-label" style="margin:0;">Groupes Google</span>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                  ${groupChoices
+                    .map((g) => {
+                      const sel = pickedGroupIds.includes(g.id);
+                      return `<button type="button" data-nc-grp="${escapeHtml(g.id)}" class="nc-grp-chip ${sel ? 'is-selected' : ''}"><span>${sel ? '✓' : '+'}</span><span>🏷 ${escapeHtml(g.name)}</span></button>`;
+                    })
+                    .join('')}
+                </div>
+              </div>`
+            : ''
+        }
+
+        <div class="form-grid-2">
+          <label class="field-col">
+            <span>Prénom *</span>
+            <input id="nc-prenom" type="text" class="glass-input" required value="${escapeHtml(formValues.prenom)}" placeholder="Ex : Claire" />
+          </label>
+          <label class="field-col">
+            <span>Nom *</span>
+            <input id="nc-nom" type="text" class="glass-input" required value="${escapeHtml(formValues.nom)}" placeholder="Ex : Martin" />
+          </label>
+        </div>
+
+        <label class="field-col">
+          <span>Numéro de téléphone *</span>
+          <input id="nc-phone" type="tel" class="glass-input mono" required value="${escapeHtml(formValues.phone)}" placeholder="Ex : 06 12 34 56 78" />
+        </label>
+
+        <label class="field-col">
+          <span>Adresse e-mail <span style="color:var(--text-dim);">(optionnel)</span></span>
+          <input id="nc-email" type="email" class="glass-input" value="${escapeHtml(formValues.email)}" placeholder="Ex : claire.martin@exemple.fr" />
+        </label>
+
+        <label class="field-col">
+          <span>Adresse postale <span style="color:var(--text-dim);">(optionnelle)</span></span>
+          <input id="nc-address" type="text" class="glass-input" value="${escapeHtml(formValues.address)}" placeholder="Ex : 14 rue des Lilas, 69003 Lyon" />
+        </label>
+
+        <div class="modal-footer">
+          <button type="button" class="glass-btn" id="btn-modal-cancel">${t('cancel')}</button>
+          <button type="submit" id="btn-nc-submit" class="glass-btn glass-btn-primary">✓ Créer le contact</button>
+        </div>
+      </form>
+    `);
+
+    const addrInput = $('#nc-address');
+    if (addrInput) attachAddressAutocomplete(addrInput);
+
+    const syncDraft = () => {
+      formValues.prenom = $('#nc-prenom')?.value || '';
+      formValues.nom = $('#nc-nom')?.value || '';
+      formValues.phone = $('#nc-phone')?.value || '';
+      formValues.email = $('#nc-email')?.value || '';
+      formValues.address = $('#nc-address')?.value || '';
+    };
+
+    $('#btn-modal-close').onclick = closeModal;
+    $('#btn-modal-cancel').onclick = closeModal;
+
+    $$('[data-nc-dest]').forEach((btn) => {
+      btn.onclick = () => {
+        if (btn.disabled) return;
+        syncDraft();
+        dest = btn.dataset.ncDest;
+        renderForm();
+      };
+    });
+
+    $$('[data-nc-grp]').forEach((btn) => {
+      btn.onclick = () => {
+        syncDraft();
+        const gid = btn.dataset.ncGrp;
+        if (pickedGroupIds.includes(gid)) {
+          pickedGroupIds = pickedGroupIds.filter((x) => x !== gid);
+        } else {
+          pickedGroupIds = [...pickedGroupIds, gid];
+        }
+        renderForm();
+      };
+    });
+
+    $('#frm-new-contact').onsubmit = async (e) => {
+      e.preventDefault();
+      syncDraft();
+      const prenom = formValues.prenom.trim();
+      const nom = formValues.nom.trim();
+      const phone = normalizePhone(formValues.phone, app.settings.defaultCountryCode);
+      const email = formValues.email.trim().toLowerCase();
+      const address = formValues.address.trim();
+      if (!prenom || !nom || !phone) {
+        showToast('Renseignez le prénom, le nom et le numéro de téléphone.');
+        return;
+      }
+
+      const submitBtn = $('#btn-nc-submit');
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Enregistrement…';
+      }
+
+      try {
+        if (dest === 'google') {
+          let createdContact;
+          if (!app.settings.demoMode && navigator.onLine) {
+            try {
+              createdContact = await createGoogleContact(
+                { prenom, nom, phone, email, address, groupIds: pickedGroupIds },
+                app.settings.defaultCountryCode
+              );
+            } catch (err) {
+              if (err?.status === 403 || /403|insufficient|permission|scope/i.test(err?.message || '')) {
+                showToast('Autorisation d’écriture Google Contacts requise…');
+                const tok = await ensureGoogleToken(APP_CONFIG.googleClientId, {
+                  interactive: true,
+                  forceConsent: true
+                });
+                if (!tok.token) throw new Error('Autorisation Google annulée');
+                createdContact = await createGoogleContact(
+                  { prenom, nom, phone, email, address, groupIds: pickedGroupIds },
+                  app.settings.defaultCountryCode
+                );
+              } else {
+                throw err;
+              }
+            }
+          } else {
+            createdContact = {
+              id: `google_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              civilite: '',
+              prenom,
+              nom,
+              phone,
+              email,
+              address,
+              note: '',
+              groupIds: [...pickedGroupIds],
+              source: 'google',
+              updatedAt: Date.now()
+            };
+          }
+
+          app.store.googleContactsCache = [createdContact, ...(app.store.googleContactsCache || [])];
+
+          if (Array.isArray(app.settings.selectedGoogleGroupIds) && createdContact.groupIds?.length) {
+            const nextSel = Array.from(new Set([...app.settings.selectedGoogleGroupIds, ...createdContact.groupIds]));
+            app.settings.selectedGoogleGroupIds = nextSel;
+            await saveSettings({ pushCloud: true });
+          }
+          if (!getEnabledDirectories().google) {
+            app.settings.enabledDirectories = { ...getEnabledDirectories(), google: true };
+            await saveSettings({ pushCloud: true });
+          }
+          await saveStore({ pushDrive: false });
+          if (app.contactOnlyActive) app.contactOnlyActive = false;
+          closeModal();
+          showToast(`Contact « ${prenom} ${nom} » créé dans Google ✓`);
+          renderApp();
+          return;
+        }
+
+        const record = {
+          id: `app_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          civilite: '',
+          prenom,
+          nom,
+          phone,
+          email,
+          address,
+          defaultTemplateId: '',
+          note: '',
+          source: 'app',
+          updatedAt: Date.now()
+        };
+        app.store.appContacts = [record, ...(app.store.appContacts || [])];
+        if (!getEnabledDirectories().app) {
+          app.settings.enabledDirectories = { ...getEnabledDirectories(), app: true };
+          await saveSettings({ pushCloud: true });
+        }
+        await saveStore();
+        if (app.contactOnlyActive) app.contactOnlyActive = false;
+        closeModal();
+        showToast(`Contact « ${prenom} ${nom} » enregistré dans Babel Echo ✓`);
+        renderApp();
+      } catch (err) {
+        console.error('Create contact error:', err);
+        showToast(`Erreur lors de la création : ${err?.message || err}`);
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = '✓ Créer le contact';
+        }
+      }
+    };
+  };
+
+  renderForm();
+  setTimeout(() => $('#nc-prenom')?.focus(), 20);
 }
 
 function openCsvImportModal(rawText, fileName = 'contacts.csv') {
@@ -5184,9 +5400,6 @@ function bindActiveViewEvents() {
   });
 
   // Agenda View
-  const agendaAddBtn = $('#btn-agenda-new-rdv');
-  if (agendaAddBtn) agendaAddBtn.onclick = () => openNewAppointmentModal('');
-
   const agendaPickCalBtn = $('#btn-agenda-pick-cal');
   if (agendaPickCalBtn) {
     agendaPickCalBtn.onclick = () => {
@@ -6527,7 +6740,10 @@ function bindGlobalEvents() {
     }
   });
 
-  $('#btn-top-new-rdv').onclick = () => openNewAppointmentModal('');
+  const fabRdv = $('#fab-new-rdv');
+  if (fabRdv) fabRdv.onclick = () => openNewAppointmentModal('');
+  const fabContact = $('#fab-new-contact');
+  if (fabContact) fabContact.onclick = () => openCreateContactModal();
 
   $('#btn-demo-connect-google').onclick = () => syncAllWithGoogle({ interactive: true });
   $('#btn-demo-exit').onclick = async () => {

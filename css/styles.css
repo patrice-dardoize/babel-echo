@@ -2778,11 +2778,127 @@ a { color: inherit; text-decoration: none; }
 }
 .pin-key:hover { background: var(--glass-bg-hover); }
 
+/* Floating Action Buttons (viewport-fixed bottom-right, screen-specific) */
+.fab-action {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 18px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  background: var(--accent-grad);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 10px 28px var(--accent-ring), 0 4px 12px rgba(0, 0, 0, 0.28);
+  transition: transform 0.16s ease, filter 0.16s ease, box-shadow 0.16s ease;
+}
+.fab-action.hidden {
+  display: none !important;
+}
+.fab-action:hover {
+  transform: translateY(-2px) scale(1.02);
+  filter: brightness(1.08);
+  box-shadow: 0 14px 32px var(--accent-ring), 0 6px 16px rgba(0, 0, 0, 0.32);
+}
+.fab-action:active {
+  transform: scale(0.97);
+}
+.fab-action .fab-plus {
+  font-size: 20px;
+  line-height: 1;
+  font-weight: 500;
+}
+.dest-pick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.dest-pick-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-main);
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.dest-pick-card:hover:not(:disabled) {
+  background: var(--glass-bg-hover);
+  border-color: var(--accent-border);
+}
+.dest-pick-card.is-selected {
+  background: var(--pill-active-bg);
+  border-color: var(--pill-active-border);
+  color: var(--pill-active-text);
+  box-shadow: 0 2px 10px var(--accent-ring);
+}
+.dest-pick-card:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+:root[data-theme="light"] .dest-pick-card {
+  background: rgba(255, 255, 255, 0.82);
+  border-color: rgba(15, 23, 42, 0.16);
+}
+:root[data-theme="light"] .dest-pick-card:hover:not(:disabled) {
+  border-color: var(--accent-border-light);
+}
+:root[data-theme="light"] .dest-pick-card.is-selected {
+  background: linear-gradient(var(--accent-soft-light), var(--accent-soft-light)), rgba(255, 255, 255, 0.96);
+  border-color: var(--accent-border-light);
+  color: var(--accent-text-light);
+}
+.nc-grp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-main);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.nc-grp-chip:hover { border-color: var(--accent-border); }
+.nc-grp-chip.is-selected {
+  background: var(--pill-active-bg);
+  border-color: var(--pill-active-border);
+  color: var(--pill-active-text);
+  font-weight: 600;
+}
+:root[data-theme="light"] .nc-grp-chip {
+  background: rgba(255, 255, 255, 0.85);
+  border-color: rgba(15, 23, 42, 0.16);
+}
+:root[data-theme="light"] .nc-grp-chip.is-selected {
+  background: linear-gradient(var(--accent-soft-light), var(--accent-soft-light)), rgba(255, 255, 255, 0.96);
+  border-color: var(--accent-border-light);
+  color: var(--accent-text-light);
+}
+.has-fab-space {
+  padding-bottom: 76px;
+}
+
 /* Toast */
 .toast {
   position: fixed;
-  right: 18px;
-  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 20px;
   z-index: 90;
   padding: 11px 16px;
   border-radius: 14px;
@@ -2810,12 +2926,15 @@ a { color: inherit; text-decoration: none; }
   .app-container { padding: 10px 10px 14px; gap: 10px; min-height: 100dvh; }
   .left-nav { display: none; }
   .mobile-nav-wrap { display: block; }
-  .top-new-rdv-btn {
-    width: 36px;
-    height: 36px;
+  .fab-action {
+    width: 52px;
+    height: 52px;
     padding: 0;
+    right: 18px;
+    bottom: 18px;
   }
-  .top-new-rdv-plus { font-size: 20px; font-weight: 700; line-height: 1; }
+  .fab-action .fab-label { display: none; }
+  .fab-action .fab-plus { font-size: 24px; }
   .form-grid-2 { grid-template-columns: 1fr; }
   .settings-grid { grid-template-columns: 1fr; }
   .gen-layout-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }

@@ -2,6 +2,7 @@ import { normalizePhone, splitFullName } from '../core/contacts.js';
 import { googleApiFetch } from './googleAuth.js';
 
 const PEOPLE_API = 'https://people.googleapis.com/v1/people/me/connections';
+const PEOPLE_CREATE_API = 'https://people.googleapis.com/v1/people:createContact';
 const CONTACT_GROUPS_API = 'https://people.googleapis.com/v1/contactGroups';
 const CONTACT_GROUPS_BATCH_API = 'https://people.googleapis.com/v1/contactGroups:batchGet';
 
@@ -133,7 +134,7 @@ export async function fetchGoogleContacts(defaultCountryCode = '+33') {
   while (safety < 20) {
     safety++;
     const params = new URLSearchParams({
-      personFields: 'names,phoneNumbers,emailAddresses,biographies,memberships',
+      personFields: 'names,phoneNumbers,emailAddresses,addresses,biographies,memberships',
       pageSize: '1000'
     });
     if (pageToken) params.set('pageToken', pageToken);
@@ -162,6 +163,7 @@ export async function fetchGoogleContacts(defaultCountryCode = '+33') {
       }
 
       const email = person.emailAddresses?.[0]?.value || '';
+      const address = (person.addresses?.[0]?.formattedValue || '').replace(/\s*\n\s*/g, ', ').trim();
       const note = person.biographies?.[0]?.value || '';
       const groupIds = Array.from(
         new Set(
@@ -179,6 +181,7 @@ export async function fetchGoogleContacts(defaultCountryCode = '+33') {
         nom,
         phone,
         email,
+        address,
         note: note.slice(0, 120),
         groupIds,
         source: 'google',
@@ -191,4 +194,83 @@ export async function fetchGoogleContacts(defaultCountryCode = '+33') {
   }
 
   return results;
+}
+
+const NON_WRITABLE_SYSTEM_GROUPS = new Set([
+  'contactGroups/myContacts',
+  'contactGroups/all',
+  'contactGroups/blocked',
+  'contactGroups/chatBuddies',
+  'contactGroups/friends',
+  'contactGroups/family',
+  'contactGroups/coworkers'
+]);
+
+/**
+ * Creates a new contact directly in Google Contacts via People API.
+ */
+export async function createGoogleContact(
+  { prenom = '', nom = '', phone = '', email = '', address = '', groupIds = [] },
+  defaultCountryCode = '+33'
+) {
+  const normPhone = normalizePhone(phone, defaultCountryCode);
+  const body = {
+    names: [{ givenName: prenom.trim(), familyName: nom.trim() }],
+    phoneNumbers: [{ value: normPhone || phone.trim(), type: 'mobile' }]
+  };
+  if (email.trim()) {
+    body.emailAddresses = [{ value: email.trim() }];
+  }
+  if (address.trim()) {
+    body.addresses = [{ formattedValue: address.trim() }];
+  }
+  const writableGroups = (groupIds || []).filter((gid) => gid && !NON_WRITABLE_SYSTEM_GROUPS.has(gid));
+  if (writableGroups.length) {
+    body.memberships = writableGroups.map((gid) => ({
+      contactGroupMembership: { contactGroupResourceName: gid }
+    }));
+  }
+
+  const params = new URLSearchParams({
+    personFields: 'names,phoneNumbers,emailAddresses,addresses,biographies,memberships'
+  });
+  const res = await googleApiFetch(
+    `${PEOPLE_CREATE_API}?${params.toString()}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    },
+    { interactive: true }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    const err = new Error(`Google Contact create failed (${res.status})${errText ? `: ${errText.slice(0, 140)}` : ''}`);
+    err.status = res.status;
+    throw err;
+  }
+
+  const person = await res.json();
+  const resourceId = (person.resourceName || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const returnedGroups = Array.from(
+    new Set(
+      (person.memberships || [])
+        .map((m) => m?.contactGroupMembership?.contactGroupResourceName)
+        .filter(Boolean)
+    )
+  );
+  return {
+    id: `google_${resourceId || Date.now()}`,
+    civilite: '',
+    prenom: person.names?.[0]?.givenName || prenom.trim(),
+    nom: person.names?.[0]?.familyName || nom.trim(),
+    phone: normPhone || phone.trim(),
+    email: person.emailAddresses?.[0]?.value || email.trim(),
+    address: (person.addresses?.[0]?.formattedValue || address).replace(/\s*\n\s*/g, ', ').trim(),
+    note: '',
+    groupIds: returnedGroups.length ? returnedGroups : writableGroups,
+    source: 'google',
+    updatedAt: Date.now()
+  };
 }
