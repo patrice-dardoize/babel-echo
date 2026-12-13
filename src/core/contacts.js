@@ -131,6 +131,9 @@ export function mergeContactsByPriority(
       if (!existing.email && raw.email) existing.email = raw.email;
       if (!existing.civilite && raw.civilite) existing.civilite = raw.civilite;
       if (!existing.note && raw.note) existing.note = raw.note;
+      if (Array.isArray(raw.groupIds) && raw.groupIds.length) {
+        existing.groupIds = Array.from(new Set([...(existing.groupIds || []), ...raw.groupIds]));
+      }
       continue;
     }
 
@@ -145,6 +148,7 @@ export function mergeContactsByPriority(
       phoneKey,
       email: (raw.email || '').trim().toLowerCase(),
       note: raw.note || '',
+      groupIds: Array.isArray(raw.groupIds) ? [...raw.groupIds] : [],
       defaultTemplateId: raw.defaultTemplateId || '',
       source: raw.source,
       otherSources: [],

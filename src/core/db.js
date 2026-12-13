@@ -126,6 +126,7 @@ export function createEmptyStore() {
     appContacts: [],
     phoneContacts: [],
     googleContactsCache: [],
+    googleContactGroupsCache: [],
     templates: DEFAULT_TEMPLATES.map((t) => ({ ...t })),
     templatesUpdatedAt: 0,
     // Manual contact links: { [eventKey]: { contactId, updatedAt } }

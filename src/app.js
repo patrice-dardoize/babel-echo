@@ -55,7 +55,7 @@ import {
   listGoogleCalendars,
   updateGoogleCalendarEvent
 } from './services/googleCalendar.js';
-import { fetchGoogleContacts } from './services/googleContacts.js';
+import { fetchGoogleContactGroups, fetchGoogleContacts } from './services/googleContacts.js';
 import {
   attachAddressAutocomplete,
   closeAddressAutocomplete
@@ -149,6 +149,7 @@ const app = {
   filterStatus: 'all', // all | to_prepare | prepared | verify | sent
   search: '',
   contactSourceFilter: 'all', // all | google | phone | app
+  contactGoogleGroupFilter: 'all', // all | Google contactGroup resourceName
   contactSearch: '',
   activeTemplateId: null,
   syncing: false,
@@ -834,19 +835,28 @@ async function syncAllWithGoogle({ interactive = false, onProgress = null } = {}
       detail: `${evCount} rendez-vous à venir chargés depuis « ${activeCal.summary} » (${app.store.googleEventsCache.length} au total avec l’historique)`
     });
 
-    // 4. Fetch Google Contacts
+    // 4. Fetch Google Contacts & Contact Groups
     report({ index: 3, state: 'active', badge: 'Import…' });
     try {
-      app.store.googleContactsCache = await fetchGoogleContacts(app.settings.defaultCountryCode);
+      const [gContacts, gGroups] = await Promise.all([
+        fetchGoogleContacts(app.settings.defaultCountryCode),
+        fetchGoogleContactGroups().catch((err) => {
+          console.warn('Google Contact Groups fetch warning:', err);
+          return app.store.googleContactGroupsCache || [];
+        })
+      ]);
+      app.store.googleContactsCache = gContacts;
+      app.store.googleContactGroupsCache = gGroups;
     } catch (err) {
       console.warn('Google Contacts fetch warning:', err);
     }
     const gCntCount = (app.store.googleContactsCache || []).length;
+    const gGrpCount = (app.store.googleContactGroupsCache || []).length;
     report({
       index: 3,
       state: 'done',
       badge: `${gCntCount} contacts`,
-      detail: `${gCntCount} contacts Google actualisés (indicatif ${app.settings.defaultCountryCode || '+33'})`
+      detail: `${gCntCount} contacts Google${gGrpCount ? ` et ${gGrpCount} groupe${gGrpCount > 1 ? 's' : ''}` : ''} actualisés (indicatif ${app.settings.defaultCountryCode || '+33'})`
     });
 
     // 5. Push merged state back to active cloud provider
@@ -1730,6 +1740,24 @@ function renderContactsView() {
 
   const all = getMergedContacts();
   const rdvStatsByContact = getContactAppointmentStats(all);
+  const googleContactsInAll = all.filter((c) => c.source === 'google' || c.otherSources?.includes('google'));
+  const googleGroups = (enabledDirs.google ? app.store.googleContactGroupsCache || [] : []).map((g) => ({
+    ...g,
+    matchedCount: googleContactsInAll.filter((c) => Array.isArray(c.groupIds) && c.groupIds.includes(g.id)).length
+  }));
+  const groupNameMap = new Map(googleGroups.map((g) => [g.id, g.name]));
+  if (
+    app.contactGoogleGroupFilter !== 'all' &&
+    (!enabledDirs.google || !googleGroups.some((g) => g.id === app.contactGoogleGroupFilter))
+  ) {
+    app.contactGoogleGroupFilter = 'all';
+  }
+  const activeGoogleGroup = googleGroups.find((g) => g.id === app.contactGoogleGroupFilter) || null;
+  const showGoogleGroupDd =
+    enabledDirs.google &&
+    googleGroups.length > 0 &&
+    (app.contactSourceFilter === 'all' || app.contactSourceFilter === 'google');
+
   const counts = {
     all: all.length,
     google: all.filter((c) => c.source === 'google').length,
@@ -1740,19 +1768,31 @@ function renderContactsView() {
   const q = normalizeText(app.contactSearch);
   const filtered = all.filter((c) => {
     if (app.contactSourceFilter !== 'all' && c.source !== app.contactSourceFilter) return false;
+    if (app.contactGoogleGroupFilter !== 'all') {
+      const isGoogle = c.source === 'google' || c.otherSources?.includes('google');
+      if (!isGoogle || !Array.isArray(c.groupIds) || !c.groupIds.includes(app.contactGoogleGroupFilter)) {
+        return false;
+      }
+    }
     if (q) {
-      const hay = normalizeText(`${c.civilite} ${c.prenom} ${c.nom} ${c.phone} ${c.email} ${c.note}`);
+      const grpNames = (c.groupIds || []).map((id) => groupNameMap.get(id) || '').join(' ');
+      const hay = normalizeText(`${c.civilite} ${c.prenom} ${c.nom} ${c.phone} ${c.email} ${c.note} ${grpNames}`);
       if (!hay.includes(q)) return false;
     }
     return true;
   });
 
   const medals = ['🥇', '🥈', '🥉'];
+  const renderContactGroupPills = (c) => {
+    const names = (c.groupIds || []).map((id) => groupNameMap.get(id)).filter(Boolean);
+    if (!names.length) return '';
+    return names.map((n) => `<span class="contact-group-pill">🏷 ${escapeHtml(n)}</span>`).join('');
+  };
 
   return `
-    <div class="glass-panel toolbar">
+    <div class="glass-panel toolbar ${app.openDropdown === 'googleGroup' ? 'has-open-dd' : ''}" style="position:relative;${app.openDropdown === 'googleGroup' ? 'z-index:40;' : ''}">
       <div class="toolbar-group">
-        <button type="button" class="glass-btn glass-btn-sm ${app.contactSourceFilter === 'all' ? 'glass-btn-active' : ''}" data-cfilter="all">${t('sourceAll')} (${counts.all})</button>
+        <button type="button" class="glass-btn glass-btn-sm ${app.contactSourceFilter === 'all' && app.contactGoogleGroupFilter === 'all' ? 'glass-btn-active' : ''}" data-cfilter="all">${t('sourceAll')} (${counts.all})</button>
         ${activeOrder
           .map((id, idx) => {
             const def = DIRECTORY_DEFS.find((d) => d.id === id);
@@ -1760,6 +1800,33 @@ function renderContactsView() {
             return `<button type="button" class="glass-btn glass-btn-sm ${app.contactSourceFilter === id ? 'glass-btn-active' : ''}" data-cfilter="${id}" title="Priorité n°${idx + 1}">${medal} ${def.icon} ${escapeHtml(t(def.nameKey))} (${counts[id]})</button>`;
           })
           .join('')}
+        ${
+          showGoogleGroupDd
+            ? `<div class="glass-dd" style="min-width:190px;">
+                <button type="button" data-dd-toggle="googleGroup" class="glass-dd-btn ${activeGoogleGroup ? 'is-accent-active' : ''}" style="padding:6px 10px;font-size:12px;" title="Filtrer les contacts Google par groupe">
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">🏷 ${activeGoogleGroup ? `${escapeHtml(activeGoogleGroup.name)} (${activeGoogleGroup.matchedCount})` : 'Tous les groupes Google'}</span>
+                  <span style="opacity:0.75;">▾</span>
+                </button>
+                ${
+                  app.openDropdown === 'googleGroup'
+                    ? `<div class="glass-dd-menu" style="min-width:220px;">
+                        <button type="button" class="glass-dd-item ${app.contactGoogleGroupFilter === 'all' ? 'active' : ''}" data-dd-pick="googleGroup" data-dd-val="all">
+                          <span>Tous les groupes Google (${counts.google})</span>${app.contactGoogleGroupFilter === 'all' ? '<span>✓</span>' : ''}
+                        </button>
+                        ${googleGroups
+                          .map(
+                            (g) => `
+                          <button type="button" class="glass-dd-item ${app.contactGoogleGroupFilter === g.id ? 'active' : ''}" data-dd-pick="googleGroup" data-dd-val="${escapeHtml(g.id)}">
+                            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">🏷 ${escapeHtml(g.name)} (${g.matchedCount})</span>${app.contactGoogleGroupFilter === g.id ? '<span>✓</span>' : ''}
+                          </button>`
+                          )
+                          .join('')}
+                      </div>`
+                    : ''
+                }
+              </div>`
+            : ''
+        }
       </div>
       <input id="inp-contact-search" type="search" class="glass-input search-input" value="${escapeHtml(app.contactSearch)}" placeholder="Rechercher nom, numéro…" />
     </div>
@@ -1802,6 +1869,7 @@ function renderContactsView() {
                         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                           <span class="contact-name">${escapeHtml(getContactDisplayName(c))}</span>
                           ${renderSourcePill(c.source)}
+                          ${renderContactGroupPills(c)}
                         </div>
                         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:3px;font-size:12.5px;color:var(--text-muted);">
                           <span class="mono">${escapeHtml(c.phoneDisplay)}</span>
@@ -1830,6 +1898,7 @@ function renderContactsView() {
                         ${renderSourcePill(c.source)}
                       </div>
                       <div style="margin-top:7px;">${formatContactRdvMeta(rdvStat, false)}</div>
+                      ${renderContactGroupPills(c) ? `<div class="contact-rdv-meta-row" style="margin-top:5px;">${renderContactGroupPills(c)}</div>` : ''}
                       ${c.email ? `<div class="contact-note" style="margin-top:5px;">✉ ${escapeHtml(c.email)}</div>` : ''}
                       ${c.note ? `<div class="contact-note" style="margin-top:4px;">${escapeHtml(c.note)}</div>` : ''}
                       ${
@@ -4858,6 +4927,9 @@ function bindActiveViewEvents() {
   $$('[data-cfilter]').forEach((btn) => {
     btn.onclick = () => {
       app.contactSourceFilter = btn.dataset.cfilter;
+      if (app.contactSourceFilter !== 'google') {
+        app.contactGoogleGroupFilter = 'all';
+      }
       renderApp();
     };
   });
@@ -5470,6 +5542,10 @@ function bindActiveViewEvents() {
       } else if (kind === 'horizon') {
         app.settings.horizon = val;
         await saveSettings({ pushCloud: true });
+        renderApp();
+      } else if (kind === 'googleGroup') {
+        app.contactGoogleGroupFilter = val;
+        if (val !== 'all') app.contactSourceFilter = 'google';
         renderApp();
       } else if (kind === 'calendar') {
         app.settings.calendarSource = 'google';

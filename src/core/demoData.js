@@ -59,6 +59,12 @@ export function buildDemoDataset() {
     }
   ];
 
+  const googleContactGroupsCache = [
+    { id: 'contactGroups/demo-clients', name: 'Clients', groupType: 'USER_CONTACT_GROUP', memberCount: 3 },
+    { id: 'contactGroups/demo-vip', name: 'Suivi prioritaire', groupType: 'USER_CONTACT_GROUP', memberCount: 2 },
+    { id: 'contactGroups/demo-famille', name: 'Famille', groupType: 'USER_CONTACT_GROUP', memberCount: 1 }
+  ];
+
   const googleContactsCache = [
     {
       id: 'google_sophie_laurent',
@@ -68,6 +74,7 @@ export function buildDemoDataset() {
       phone: '+33612457890',
       email: 'sophie.laurent@example.fr',
       note: 'Synchronisé Google Contacts',
+      groupIds: ['contactGroups/demo-clients', 'contactGroups/demo-vip'],
       source: 'google',
       updatedAt: Date.now()
     },
@@ -79,6 +86,7 @@ export function buildDemoDataset() {
       phone: '+33654119032',
       email: 'julien.moreau@example.fr',
       note: 'Homonyme Moreau (Google)',
+      groupIds: ['contactGroups/demo-clients'],
       source: 'google',
       updatedAt: Date.now()
     },
@@ -90,6 +98,7 @@ export function buildDemoDataset() {
       phone: '+33677316429',
       email: 'nadia.benali@example.fr',
       note: '',
+      groupIds: ['contactGroups/demo-clients', 'contactGroups/demo-vip'],
       source: 'google',
       updatedAt: Date.now()
     },
@@ -101,6 +110,7 @@ export function buildDemoDataset() {
       phone: '+33643198870',
       email: '',
       note: '',
+      groupIds: ['contactGroups/demo-famille'],
       source: 'google',
       updatedAt: Date.now()
     }
@@ -246,6 +256,7 @@ export function buildDemoDataset() {
     appContacts,
     phoneContacts,
     googleContactsCache,
+    googleContactGroupsCache,
     templates: DEFAULT_TEMPLATES.map((t) => ({ ...t })),
     templatesUpdatedAt: Date.now(),
     eventContactLinks: {},
