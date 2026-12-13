@@ -2019,16 +2019,6 @@ function renderSettingsView() {
               }
             </div>
           </div>
-
-          ${
-            session.connected
-              ? `
-            <label class="field-row" style="cursor:pointer;padding-top:8px;border-top:1px solid var(--glass-border);">
-              <span>Enregistrement automatique sur le Drive actif (<strong>${escapeHtml(getActiveCloudProvider().name)}</strong>)</span>
-              <input id="chk-drive-sync" type="checkbox" ${app.settings.autoCloudSave !== false ? 'checked' : ''} />
-            </label>`
-              : ''
-          }
         </div>
 
         <!-- Microsoft OneDrive Account Card -->
@@ -5482,16 +5472,6 @@ function bindActiveViewEvents() {
       }
       showToast('Compte Microsoft OneDrive déconnecté');
       renderApp();
-    };
-  }
-
-  const chkDrive = $('#chk-drive-sync');
-  if (chkDrive) {
-    chkDrive.onchange = async () => {
-      app.settings.autoCloudSave = chkDrive.checked;
-      app.settings.driveSyncEnabled = chkDrive.checked;
-      await saveSettings();
-      showToast(chkDrive.checked ? 'Enregistrement automatique activé ✓' : 'Enregistrement automatique désactivé');
     };
   }
 
