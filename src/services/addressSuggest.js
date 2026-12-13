@@ -236,7 +236,11 @@ export function attachAddressAutocomplete(inputEl, { onSelect } = {}) {
       e.preventDefault();
       pickItem(items[activeIdx]);
     } else if (e.key === 'Escape') {
-      closeAddressAutocomplete();
+      if (activeMenuEl) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeAddressAutocomplete();
+      }
     }
   });
 

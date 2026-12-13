@@ -244,6 +244,9 @@ function buildDrivePayload() {
       defaultCountryCode: app.settings.defaultCountryCode || '+33',
       enabledDirectories: getEnabledDirectories(),
       sourcePriority: app.settings.sourcePriority || ['app', 'google', 'phone'],
+      selectedGoogleGroupIds: Array.isArray(app.settings.selectedGoogleGroupIds)
+        ? [...app.settings.selectedGoogleGroupIds]
+        : null,
       horizon: app.settings.horizon || 'week',
       defaultDurationMin: app.settings.defaultDurationMin || 60,
       lang: app.settings.lang || 'auto',
@@ -301,6 +304,10 @@ function applyMergedCloudPayload(merged) {
     }
     if (Array.isArray(prefs.sourcePriority) && prefs.sourcePriority.length) {
       app.settings.sourcePriority = prefs.sourcePriority;
+    }
+    if (prefs.selectedGoogleGroupIds === null || Array.isArray(prefs.selectedGoogleGroupIds)) {
+      app.settings.selectedGoogleGroupIds =
+        prefs.selectedGoogleGroupIds === null ? null : [...prefs.selectedGoogleGroupIds];
     }
     if (prefs.horizon) app.settings.horizon = prefs.horizon;
     if (prefs.defaultDurationMin) app.settings.defaultDurationMin = prefs.defaultDurationMin;
@@ -527,13 +534,37 @@ function getActiveDirectoryOrder() {
   return base.filter((k) => enabled[k]);
 }
 
+function getEffectiveSelectedGoogleGroupIds() {
+  const allGroups = app.store.googleContactGroupsCache || [];
+  if (!allGroups.length) return [];
+  const saved = app.settings.selectedGoogleGroupIds;
+  if (saved === null || saved === undefined) {
+    return allGroups.map((g) => g.id);
+  }
+  const validIds = new Set(allGroups.map((g) => g.id));
+  return saved.filter((id) => validIds.has(id));
+}
+
+function filterGoogleContactsBySelectedGroups(rawGoogleContacts = []) {
+  const allGroups = app.store.googleContactGroupsCache || [];
+  const saved = app.settings.selectedGoogleGroupIds;
+  if (!allGroups.length || saved === null || saved === undefined) {
+    return rawGoogleContacts;
+  }
+  const keptSet = new Set(getEffectiveSelectedGoogleGroupIds());
+  if (!keptSet.size) return [];
+  return rawGoogleContacts.filter((c) => Array.isArray(c.groupIds) && c.groupIds.some((gid) => keptSet.has(gid)));
+}
+
 function getMergedContacts() {
   const enabled = getEnabledDirectories();
   const activeOrder = getActiveDirectoryOrder();
   return mergeContactsByPriority(
     {
       appContacts: enabled.app ? app.store.appContacts || [] : [],
-      googleContacts: enabled.google ? app.store.googleContactsCache || [] : [],
+      googleContacts: enabled.google
+        ? filterGoogleContactsBySelectedGroups(app.store.googleContactsCache || [])
+        : [],
       phoneContacts: enabled.phone ? app.store.phoneContacts || [] : []
     },
     activeOrder.length ? activeOrder : ['app', 'google', 'phone'],
@@ -1748,10 +1779,13 @@ function renderContactsView() {
   const all = getMergedContacts();
   const rdvStatsByContact = getContactAppointmentStats(all);
   const googleContactsInAll = all.filter((c) => c.source === 'google');
-  const googleGroups = (enabledDirs.google ? app.store.googleContactGroupsCache || [] : []).map((g) => ({
-    ...g,
-    matchedCount: googleContactsInAll.filter((c) => Array.isArray(c.groupIds) && c.groupIds.includes(g.id)).length
-  }));
+  const keptGroupSet = new Set(getEffectiveSelectedGoogleGroupIds());
+  const googleGroups = (enabledDirs.google ? app.store.googleContactGroupsCache || [] : [])
+    .filter((g) => keptGroupSet.has(g.id))
+    .map((g) => ({
+      ...g,
+      matchedCount: googleContactsInAll.filter((c) => Array.isArray(c.groupIds) && c.groupIds.includes(g.id)).length
+    }));
   const groupNameMap = new Map(googleGroups.map((g) => [g.id, g.name]));
   if (
     app.contactGoogleGroupFilter !== 'all' &&
@@ -1800,7 +1834,7 @@ function renderContactsView() {
           .map((id, idx) => {
             const def = DIRECTORY_DEFS.find((d) => d.id === id);
             const medal = medals[idx] || '';
-            if (id === 'google' && googleGroups.length > 0) {
+            if (id === 'google' && googleGroups.length > 1) {
               const isGoogleActive = app.contactSourceFilter === 'google';
               const isDdOpen = app.openDropdown === 'googleGroup';
               const labelHtml =
@@ -1834,6 +1868,9 @@ function renderContactsView() {
                     : ''
                 }
               </div>`;
+            }
+            if (id === 'google' && googleGroups.length === 1) {
+              return `<button type="button" class="glass-btn glass-btn-sm ${app.contactSourceFilter === 'google' ? 'glass-btn-active' : ''}" data-cfilter="google" title="Priorité n°${idx + 1} · Groupe conservé : ${escapeHtml(googleGroups[0].name)}">${medal} ${def.icon} ${escapeHtml(t(def.nameKey))} · <span class="glass-split-group-name">${escapeHtml(googleGroups[0].name)}</span> (${counts[id]})</button>`;
             }
             return `<button type="button" class="glass-btn glass-btn-sm ${app.contactSourceFilter === id ? 'glass-btn-active' : ''}" data-cfilter="${id}" title="Priorité n°${idx + 1}">${medal} ${def.icon} ${escapeHtml(t(def.nameKey))} (${counts[id]})</button>`;
           })
@@ -2465,6 +2502,18 @@ function renderSettingsView() {
               const rankIdx = activeOrder.indexOf(d.id);
               const dName = t(d.nameKey);
               const dDesc = isEn ? d.descEn : d.descFr;
+              const googleGroupsBadge = (() => {
+                if (d.id !== 'google' || !enabled) return '';
+                const allGroups = app.store.googleContactGroupsCache || [];
+                if (!allGroups.length) return '';
+                const selIds = getEffectiveSelectedGoogleGroupIds();
+                const keptCnt = filterGoogleContactsBySelectedGroups(app.store.googleContactsCache || []).length;
+                return `
+                  <button type="button" data-open-google-groups class="dir-groups-badge ${selIds.length === 0 ? 'is-empty' : ''}" title="Choisir les groupes de contacts Google à conserver">
+                    <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${selIds.length === 0 ? '⚠' : '🏷'} ${selIds.length}/${allGroups.length} groupes · ${keptCnt} contact${keptCnt > 1 ? 's' : ''}</span>
+                    <span style="opacity:0.75;flex-shrink:0;">▾</span>
+                  </button>`;
+              })();
               return `
                 <div role="button" tabindex="0" class="dir-badge-card ${enabled ? 'is-enabled' : 'is-disabled'}" data-toggle-dir="${d.id}">
                   <div>
@@ -2473,6 +2522,7 @@ function renderSettingsView() {
                       <span class="dir-status-pill ${enabled ? 'active' : ''}">${enabled ? '● Activé' : '○ Inactif'}</span>
                     </div>
                     <div style="font-size:12px;color:var(--text-muted);margin-top:6px;line-height:1.4;">${escapeHtml(dDesc)}</div>
+                    ${googleGroupsBadge}
                   </div>
 
                   <div class="dir-badge-footer">
@@ -3038,6 +3088,107 @@ function closeModal() {
 
 function sleepMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function openGoogleGroupsModal(initialSearch = '') {
+  const allGroups = app.store.googleContactGroupsCache || [];
+  if (!allGroups.length) {
+    showToast('Aucun groupe de contacts Google synchronisé pour le moment.');
+    return;
+  }
+  const allGoogleRaw = app.store.googleContactsCache || [];
+
+  const renderModal = (q = '', preserveFocus = false, scrollTop = 0) => {
+    const selectedIds = getEffectiveSelectedGoogleGroupIds();
+    const selectedSet = new Set(selectedIds);
+    const keptCnt = filterGoogleContactsBySelectedGroups(allGoogleRaw).length;
+    const normQ = normalizeText(q);
+    const visibleGroups = normQ
+      ? allGroups.filter((g) => normalizeText(g.name).includes(normQ))
+      : allGroups;
+
+    openModal(`
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">🔵 Groupes de contacts Google</h3>
+          <p class="modal-sub">Choisissez les groupes Google à conserver dans Babel Echo.</p>
+        </div>
+        <button type="button" class="icon-btn" id="btn-modal-close">✕</button>
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
+        <span class="state-badge">${selectedSet.size} / ${allGroups.length} groupes · ${keptCnt} contact${keptCnt > 1 ? 's' : ''}</span>
+        <input id="inp-gg-search" type="search" class="glass-input" style="flex:1;min-width:160px;max-width:230px;padding:6px 10px;font-size:12.5px;" value="${escapeHtml(q)}" placeholder="Rechercher un groupe…" />
+      </div>
+
+      <div id="gg-modal-list" class="google-group-list" role="group" aria-label="Groupes de contacts Google à conserver">
+        ${
+          visibleGroups.length
+            ? visibleGroups
+                .map((g) => {
+                  const checked = selectedSet.has(g.id);
+                  const gCnt = allGoogleRaw.filter((c) => Array.isArray(c.groupIds) && c.groupIds.includes(g.id)).length;
+                  return `
+                    <button type="button" data-modal-toggle-gg="${escapeHtml(g.id)}" aria-pressed="${checked ? 'true' : 'false'}" class="google-group-row ${checked ? 'is-selected' : ''}">
+                      <span style="display:flex;align-items:center;gap:9px;min-width:0;">
+                        <span class="gg-check">${checked ? '✓' : ''}</span>
+                        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">🏷 ${escapeHtml(g.name)}</span>
+                      </span>
+                      <span class="gg-count">${gCnt} contact${gCnt > 1 ? 's' : ''}</span>
+                    </button>`;
+                })
+                .join('')
+            : `<div style="padding:18px;text-align:center;font-size:12.5px;color:var(--text-muted);">Aucun groupe trouvé pour « ${escapeHtml(q)} ».</div>`
+        }
+      </div>
+
+      ${
+        selectedSet.size === 0
+          ? `<div style="margin-top:10px;padding:9px 11px;border-radius:11px;border:1px solid rgba(251,191,36,0.48);background:rgba(251,191,36,0.14);font-size:12px;">⚠ Aucun groupe sélectionné : aucun contact Google ne sera conservé dans l’application.</div>`
+          : ''
+      }
+
+      <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--glass-border);display:flex;align-items:center;justify-content:space-between;gap:10px;">
+        <span style="font-size:11.5px;color:var(--text-dim);">Seuls les contacts appartenant aux groupes cochés sont conservés.</span>
+        <button type="button" id="btn-gg-done" class="glass-btn glass-btn-sm glass-btn-primary" style="flex-shrink:0;">Fermer</button>
+      </div>
+    `);
+
+    const listEl = $('#gg-modal-list');
+    if (listEl && scrollTop) listEl.scrollTop = scrollTop;
+
+    $('#btn-modal-close').onclick = closeModal;
+    $('#btn-gg-done').onclick = closeModal;
+
+    const inp = $('#inp-gg-search');
+    if (inp) {
+      if (preserveFocus) {
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      }
+      inp.oninput = (e) => renderModal(e.target.value, true, 0);
+    }
+
+    $$('[data-modal-toggle-gg]').forEach((btn) => {
+      btn.onclick = async () => {
+        const gid = btn.dataset.modalToggleGg;
+        const cur = new Set(getEffectiveSelectedGoogleGroupIds());
+        if (cur.has(gid)) cur.delete(gid);
+        else cur.add(gid);
+        app.settings.selectedGoogleGroupIds = allGroups.map((g) => g.id).filter((id) => cur.has(id));
+        if (app.contactGoogleGroupFilter !== 'all' && !cur.has(app.contactGoogleGroupFilter)) {
+          app.contactGoogleGroupFilter = 'all';
+        }
+        const curScroll = listEl ? listEl.scrollTop : 0;
+        const curQ = inp ? inp.value : '';
+        await saveSettings({ pushCloud: true });
+        renderApp();
+        renderModal(curQ, false, curScroll);
+      };
+    });
+  };
+
+  renderModal(initialSearch, false, 0);
 }
 
 function openCloudTransferModal(mode) {
@@ -5644,6 +5795,13 @@ function bindActiveViewEvents() {
     };
   });
 
+  $$('[data-open-google-groups]').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      openGoogleGroupsModal();
+    };
+  });
+
   $$('[data-set-dir-rank]').forEach((btn) => {
     btn.onclick = async (e) => {
       e.stopPropagation();
@@ -6254,10 +6412,29 @@ function bindGlobalEvents() {
     renderApp();
   };
 
-  // Close modal when clicking backdrop
+  // Close modal when clicking backdrop or pressing Escape
   $('#modal-backdrop').onclick = (e) => {
     if (e.target.id === 'modal-backdrop') closeModal();
   };
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (document.querySelector('.addr-suggest-menu')) {
+      e.preventDefault();
+      closeAddressAutocomplete();
+      return;
+    }
+    const backdrop = $('#modal-backdrop');
+    if (backdrop && !backdrop.classList.contains('hidden')) {
+      e.preventDefault();
+      closeModal();
+      return;
+    }
+    if (app.openDropdown) {
+      e.preventDefault();
+      app.openDropdown = null;
+      renderApp();
+    }
+  });
 
   // File Inputs
   $('#inp-custom-wp').onchange = (e) => {

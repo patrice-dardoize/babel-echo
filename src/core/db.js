@@ -102,6 +102,7 @@ export const DEFAULT_SETTINGS = {
   defaultDurationMin: 60,
   enabledDirectories: { app: true, google: true, phone: true },
   sourcePriority: ['app', 'google', 'phone'],
+  selectedGoogleGroupIds: null, // null = all Google contact groups kept; string[] = explicit subset
   googleClientId: APP_CONFIG.googleClientId,
   oneDriveClientId: '',
   storageProvider: 'googleDrive', // 'googleDrive' | 'oneDrive' | 'localOnly' (extensible via storageRegistry)
