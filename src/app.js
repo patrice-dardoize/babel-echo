@@ -1989,7 +1989,7 @@ function renderSettingsView() {
         <!-- Google Account Card -->
         <div class="glass-card settings-subcard">
           <div class="field-row">
-            <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+            <div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1 1 220px;">
               <div style="width:38px;height:38px;border-radius:9999px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;flex-shrink:0;${
                 session.connected
                   ? 'background:var(--accent-grad);color:#ffffff;'
@@ -2015,7 +2015,7 @@ function renderSettingsView() {
                 </div>
               </div>
             </div>
-            <div class="btn-row">
+            <div class="btn-row" style="flex-shrink:0;">
               <button id="btn-set-google-connect" type="button" class="glass-btn glass-btn-primary">
                 ${session.connected ? '↻ Synchroniser' : 'Connecter Google'}
               </button>
@@ -2031,7 +2031,7 @@ function renderSettingsView() {
         <!-- Microsoft OneDrive Account Card -->
         <div class="glass-card settings-subcard">
           <div class="field-row">
-            <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+            <div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1 1 220px;">
               <div style="width:38px;height:38px;border-radius:9999px;display:flex;align-items:center;justify-content:center;font-size:15px;flex-shrink:0;${
                 odConnected
                   ? 'background:var(--pill-active-bg);border:1px solid var(--pill-active-border);color:var(--pill-active-text);'
@@ -2053,12 +2053,12 @@ function renderSettingsView() {
                 </div>
               </div>
             </div>
-            <div class="btn-row">
+            <div class="btn-row" style="flex-shrink:0;">
               ${
                 odConnected
                   ? `<button id="btn-set-onedrive-sync" type="button" class="glass-btn glass-btn-primary">↻ Synchroniser</button>
                      <button id="btn-set-onedrive-disconnect" type="button" class="glass-btn glass-btn-danger">Déconnecter</button>`
-                  : `<button id="btn-set-onedrive-connect" type="button" class="glass-btn">Connecter OneDrive</button>`
+                  : `<button id="btn-set-onedrive-connect" type="button" class="glass-btn glass-btn-primary">Connecter OneDrive</button>`
               }
             </div>
           </div>
