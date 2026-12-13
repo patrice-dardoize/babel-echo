@@ -173,7 +173,6 @@ function canAutoCloudSave() {
   return Boolean(
     provider &&
       provider.supportsAutoSave &&
-      app.settings.autoCloudSave !== false &&
       !app.settings.demoMode &&
       provider.isConnected()
   );
@@ -851,7 +850,7 @@ async function syncAllWithGoogle({ interactive = false, onProgress = null } = {}
     // 5. Push merged state back to active cloud provider
     report({ index: 4, state: 'active', badge: 'Envoi…' });
     let pushedCloud = false;
-    if (cloudProvider?.supportsAutoSave && cloudProvider.isConnected() && app.settings.autoCloudSave !== false) {
+    if (cloudProvider?.supportsAutoSave && cloudProvider.isConnected()) {
       try {
         await cloudProvider.write(buildDrivePayload());
         app.cloudSaveState = 'saved';
@@ -2586,13 +2585,10 @@ function renderSettingsView() {
             activeProv.supportsAutoSave
               ? activeConnected
                 ? `
-              <label class="field-row" style="cursor:pointer;padding-top:8px;border-top:1px solid var(--glass-border);">
-                <span>
-                  <strong>Enregistrement automatique sur ${escapeHtml(activeProv.name)}</strong><br>
-                  <small style="color:var(--text-dim);">${escapeHtml(autoSaveStatus)}${activeEmail ? ` · ${escapeHtml(activeEmail)}` : ''}</small>
-                </span>
-                <input id="chk-auto-cloud-save" type="checkbox" ${app.settings.autoCloudSave !== false ? 'checked' : ''} />
-              </label>
+              <div style="padding-top:8px;border-top:1px solid var(--glass-border);font-size:12.5px;color:var(--text-muted);line-height:1.4;">
+                <strong style="color:var(--text-main);">Enregistrement automatique actif sur ${escapeHtml(activeProv.name)}</strong><br>
+                <small style="color:var(--text-dim);">${escapeHtml(autoSaveStatus)}${activeEmail ? ` · ${escapeHtml(activeEmail)}` : ''}</small>
+              </div>
 
               <div class="btn-row">
                 <button id="btn-cloud-save-now" type="button" class="glass-btn glass-btn-primary">☁️ Sauvegarder maintenant</button>
@@ -3251,7 +3247,7 @@ function openSyncProgressModal({ interactive = false, oneDriveOnly = false } = {
         {
           icon: '💾',
           title: `Enregistrement final (${cloudName} & appareil)`,
-          detail: cloudProv?.supportsAutoSave && app.settings.autoCloudSave !== false
+          detail: cloudProv?.supportsAutoSave
             ? `Envoi de l'état fusionné vers ${cloudName} et sauvegarde hors-ligne sur cet appareil`
             : 'Enregistrement de l’état synchronisé sur cet appareil'
         }
@@ -5590,17 +5586,6 @@ function bindActiveViewEvents() {
       renderApp();
     };
   });
-
-  const chkAutoCloud = $('#chk-auto-cloud-save');
-  if (chkAutoCloud) {
-    chkAutoCloud.onchange = async () => {
-      app.settings.autoCloudSave = chkAutoCloud.checked;
-      app.settings.driveSyncEnabled = chkAutoCloud.checked;
-      await saveSettings();
-      showToast(chkAutoCloud.checked ? 'Enregistrement automatique activé ✓' : 'Enregistrement automatique mis en pause');
-      renderApp();
-    };
-  }
 
   const btnCloudConnect = $('#btn-cloud-connect');
   if (btnCloudConnect) {
