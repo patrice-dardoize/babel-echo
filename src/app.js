@@ -1094,18 +1094,6 @@ function renderShellChrome() {
     </div>
   `;
 
-  // Sidebar single active synced calendar summary
-  const activeCal = getActiveCalendar();
-  $('#sidebar-calendars').innerHTML = activeCal
-    ? `
-      <div class="sidebar-cal-title">Calendrier synchronisé</div>
-      <div class="sidebar-cal-item">
-        <span class="cal-dot" style="background:${escapeHtml(activeCal.backgroundColor || '#10b981')}"></span>
-        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(activeCal.summary)}</span>
-      </div>
-    `
-    : '';
-
   // Mobile Screen Title Header (non-clickable) + Full-Area Menu below Topbar (<= 820px)
   const mobWrap = $('#mobile-nav-wrap');
   const mobOverlay = $('#mobile-menu-overlay');
