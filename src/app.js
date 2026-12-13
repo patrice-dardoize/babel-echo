@@ -2017,7 +2017,7 @@ function renderSettingsView() {
             </div>
             <div class="btn-row">
               <button id="btn-set-google-connect" type="button" class="glass-btn glass-btn-primary">
-                ${session.connected ? '↻ Resynchroniser' : 'Connecter Google'}
+                ${session.connected ? '↻ Synchroniser' : 'Connecter Google'}
               </button>
               ${
                 session.connected
@@ -2056,7 +2056,8 @@ function renderSettingsView() {
             <div class="btn-row">
               ${
                 odConnected
-                  ? `<button id="btn-set-onedrive-disconnect" type="button" class="glass-btn glass-btn-danger">Déconnecter</button>`
+                  ? `<button id="btn-set-onedrive-sync" type="button" class="glass-btn glass-btn-primary">↻ Synchroniser</button>
+                     <button id="btn-set-onedrive-disconnect" type="button" class="glass-btn glass-btn-danger">Déconnecter</button>`
                   : `<button id="btn-set-onedrive-connect" type="button" class="glass-btn">Connecter OneDrive</button>`
               }
             </div>
@@ -3177,63 +3178,105 @@ function openCloudTransferModal(mode) {
   if (primaryBtn) primaryBtn.onclick = runProcess;
 }
 
-function openSyncProgressModal({ interactive = false } = {}) {
+function openSyncProgressModal({ interactive = false, oneDriveOnly = false } = {}) {
   const session = getGoogleSession();
-  const needsAuth = interactive || !session.connected || app.settings.demoMode;
-  const cloudProv = getActiveCloudProvider();
+  const odProv = getStorageProvider('oneDrive');
+  const needsAuth = oneDriveOnly ? !odProv?.isConnected() : interactive || !session.connected || app.settings.demoMode;
+  const cloudProv = oneDriveOnly ? odProv : getActiveCloudProvider();
   const cloudName = cloudProv?.supportsAutoSave ? cloudProv.name : 'Stockage local';
   const activeCal = getAllCalendars().find((c) => c.id === app.settings.defaultTargetCalendarId);
   const calName = activeCal?.summary || (app.settings.calendarSource === 'google' ? 'Calendrier Google' : 'Babel Echo');
   const pendingLocalCount = (app.store.localEvents || []).filter((ev) => ev.source === 'local').length;
-  const accountLabel = session.email || session.knownEmail || 'Google';
+  const accountLabel = oneDriveOnly
+    ? odProv?.getEmail() || 'Microsoft OneDrive'
+    : session.email || session.knownEmail || 'Google';
+  const appContactsCount = (app.store.appContacts || []).length;
+  const phoneContactsCount = (app.store.phoneContacts || []).length;
+  const tplCount = (app.store.templates || []).length;
+  const addrCount = getNormalizedAddressTags(app.settings).length;
 
-  const steps = [
-    {
-      icon: '☁️',
-      title: needsAuth ? `Connexion Google & fusion en ligne (${cloudName})` : `Récupération & fusion en ligne (${cloudName})`,
-      detail: needsAuth
-        ? `Connexion au compte (${accountLabel}), puis lecture et fusion des modèles, contacts Babel Echo et paramètres`
-        : `Lecture et fusion des modèles SMS, contacts Babel Echo, tags d'adresse, statuts et paramètres partagés`
-    },
-    {
-      icon: '📅',
-      title: 'Calendriers & envoi des rendez-vous locaux',
-      detail: pendingLocalCount > 0
-        ? `Vérification du calendrier « ${calName} » et envoi de ${pendingLocalCount} RDV local en attente`
-        : `Vérification de vos calendriers Google et du calendrier actif « ${calName} »`
-    },
-    {
-      icon: '📆',
-      title: 'Rendez-vous du calendrier Google (15 prochains jours)',
-      detail: `Actualisation des prochains rendez-vous depuis le calendrier « ${calName} »`
-    },
-    {
-      icon: '👥',
-      title: 'Répertoire de contacts Google',
-      detail: `Actualisation de vos contacts Google et normalisation des numéros (${app.settings.defaultCountryCode || '+33'})`
-    },
-    {
-      icon: '💾',
-      title: `Enregistrement final (${cloudName} & appareil)`,
-      detail: cloudProv?.supportsAutoSave && app.settings.autoCloudSave !== false
-        ? `Envoi de l'état fusionné vers ${cloudName} et sauvegarde hors-ligne sur cet appareil`
-        : 'Enregistrement de l’état synchronisé sur cet appareil'
-    }
-  ];
+  const steps = oneDriveOnly
+    ? [
+        {
+          icon: '☁️',
+          title: 'Lecture depuis Microsoft OneDrive',
+          detail: `Récupération de la dernière sauvegarde depuis votre espace privé OneDrive (${accountLabel})`
+        },
+        {
+          icon: '👥',
+          title: 'Répertoires locaux & modèles SMS',
+          detail: `Fusion des contacts Babel Echo (${appContactsCount}), contacts téléphone (${phoneContactsCount}), ${tplCount} modèles et ${addrCount} tags d'adresse`
+        },
+        {
+          icon: '💬',
+          title: 'Statuts des relances & associations contact',
+          detail: 'Fusion des états Prêt (Android) / Envoyé et des associations contact ↔ RDV'
+        },
+        {
+          icon: '⚙️',
+          title: 'Paramètres partagés Windows ⇄ Android',
+          detail: 'Mise à jour de vos préférences partagées (calendrier, répertoires, apparence et période)'
+        },
+        {
+          icon: '💾',
+          title: 'Enregistrement final (Microsoft OneDrive & appareil)',
+          detail: 'Envoi de l’état fusionné dans votre espace privé OneDrive et sauvegarde hors-ligne sur cet appareil'
+        }
+      ]
+    : [
+        {
+          icon: '☁️',
+          title: needsAuth ? `Connexion Google & fusion en ligne (${cloudName})` : `Récupération & fusion en ligne (${cloudName})`,
+          detail: needsAuth
+            ? `Connexion au compte (${accountLabel}), puis lecture et fusion des modèles, contacts Babel Echo et paramètres`
+            : `Lecture et fusion des modèles SMS, contacts Babel Echo, tags d'adresse, statuts et paramètres partagés`
+        },
+        {
+          icon: '📅',
+          title: 'Calendriers & envoi des rendez-vous locaux',
+          detail: pendingLocalCount > 0
+            ? `Vérification du calendrier « ${calName} » et envoi de ${pendingLocalCount} RDV local en attente`
+            : `Vérification de vos calendriers Google et du calendrier actif « ${calName} »`
+        },
+        {
+          icon: '📆',
+          title: 'Rendez-vous du calendrier Google (15 prochains jours)',
+          detail: `Actualisation des prochains rendez-vous depuis le calendrier « ${calName} »`
+        },
+        {
+          icon: '👥',
+          title: 'Répertoire de contacts Google',
+          detail: `Actualisation de vos contacts Google et normalisation des numéros (${app.settings.defaultCountryCode || '+33'})`
+        },
+        {
+          icon: '💾',
+          title: `Enregistrement final (${cloudName} & appareil)`,
+          detail: cloudProv?.supportsAutoSave && app.settings.autoCloudSave !== false
+            ? `Envoi de l'état fusionné vers ${cloudName} et sauvegarde hors-ligne sur cet appareil`
+            : 'Enregistrement de l’état synchronisé sur cet appareil'
+        }
+      ];
 
-  const dirLabel = cloudProv?.id === 'oneDrive'
-    ? '💻 Appareil  ⇄  ☁️ Google + OneDrive'
-    : '💻 Appareil  ⇄  ☁️ Google';
+  const dirLabel = oneDriveOnly
+    ? '💻 Appareil  ⇄  ☁️ Microsoft OneDrive'
+    : cloudProv?.id === 'oneDrive'
+      ? '💻 Appareil  ⇄  ☁️ Google + OneDrive'
+      : '💻 Appareil  ⇄  ☁️ Google';
+
+  const modalTitle = oneDriveOnly ? '↻ Synchronisation Microsoft OneDrive' : '↻ Synchronisation complète';
+  const modalScope = oneDriveOnly
+    ? 'Synchronise dans les deux sens vos données Babel Echo (répertoires locaux, modèles, relances et paramètres) via Microsoft OneDrive.'
+    : 'Synchronise dans les deux sens : sauvegarde en ligne, calendriers et rendez-vous Google, ainsi que vos contacts Google.';
 
   openModal(
     `
     <div class="modal-header" style="gap:10px;">
       <div style="min-width:0;flex:1;">
         <div class="cloud-modal-head-row">
-          <h3 class="modal-title" style="font-size:15px;">↻ Synchronisation complète</h3>
+          <h3 class="modal-title" style="font-size:15px;">${modalTitle}</h3>
           <span class="cloud-dir-pill">${dirLabel}</span>
         </div>
-        <p class="cloud-modal-scope">Synchronise dans les deux sens : sauvegarde en ligne, calendriers et rendez-vous Google, ainsi que vos contacts Google.</p>
+        <p class="cloud-modal-scope">${modalScope}</p>
       </div>
       <button id="m-sync-close-x" type="button" class="glass-btn glass-btn-sm" title="Fermer">✕</button>
     </div>
@@ -3374,24 +3417,73 @@ function openSyncProgressModal({ interactive = false } = {}) {
 
     let lastActiveIdx = 0;
     try {
-      await syncAllWithGoogle({
-        interactive: needsAuth,
-        onProgress: ({ index, state: st, badge, detail }) => {
-          lastActiveIdx = index;
-          if (st === 'active') {
-            setStepState(index, 'is-active', `<span class="cloud-step-spinner" aria-hidden="true"></span> ${escapeHtml(badge || 'En cours…')}`, detail);
-            const pct = Math.round(((index + 0.5) / steps.length) * 100);
-            setProgress(pct, `Étape ${index + 1} / ${steps.length} — ${steps[index].title}`);
-          } else if (st === 'done') {
-            setStepState(index, 'is-done', `✓ ${escapeHtml(badge || 'Terminé')}`, detail);
-            const pct = Math.round(((index + 1) / steps.length) * 100);
-            setProgress(pct, index === steps.length - 1 ? '✓ Synchronisation terminée' : `Étape ${index + 1} / ${steps.length} terminée`);
-          }
+      if (oneDriveOnly) {
+        if (!odProv || !odProv.isConnected()) {
+          throw new Error('Compte Microsoft OneDrive non connecté');
         }
-      });
+        lastActiveIdx = 0;
+        setStepState(0, 'is-active', `<span class="cloud-step-spinner" aria-hidden="true"></span> Lecture…`);
+        setProgress(10, `Étape 1 / ${steps.length} — ${steps[0].title}`);
+        const remote = await odProv.read();
+        setStepState(0, 'is-done', remote ? '✓ Téléchargée' : '✓ Première synchro');
+        setProgress(20, `Étape 1 / ${steps.length} terminée`);
+
+        lastActiveIdx = 1;
+        setStepState(1, 'is-active', `<span class="cloud-step-spinner" aria-hidden="true"></span> Fusion…`);
+        setProgress(30, `Étape 2 / ${steps.length} — ${steps[1].title}`);
+        await waitMs(180);
+        if (remote) {
+          const merged = mergeSyncedPayloads(buildDrivePayload(), remote);
+          applyMergedCloudPayload(merged);
+        }
+        setStepState(1, 'is-done', '✓ Fusionnés');
+        setProgress(40, `Étape 2 / ${steps.length} terminée`);
+
+        lastActiveIdx = 2;
+        setStepState(2, 'is-active', `<span class="cloud-step-spinner" aria-hidden="true"></span> Fusion…`);
+        setProgress(50, `Étape 3 / ${steps.length} — ${steps[2].title}`);
+        await waitMs(180);
+        setStepState(2, 'is-done', '✓ Fusionnés');
+        setProgress(60, `Étape 3 / ${steps.length} terminée`);
+
+        lastActiveIdx = 3;
+        setStepState(3, 'is-active', `<span class="cloud-step-spinner" aria-hidden="true"></span> Application…`);
+        setProgress(70, `Étape 4 / ${steps.length} — ${steps[3].title}`);
+        await saveSettings();
+        applyAppearance();
+        await waitMs(180);
+        setStepState(3, 'is-done', '✓ À jour');
+        setProgress(80, `Étape 4 / ${steps.length} terminée`);
+
+        lastActiveIdx = 4;
+        setStepState(4, 'is-active', `<span class="cloud-step-spinner" aria-hidden="true"></span> Envoi…`);
+        setProgress(90, `Étape 5 / ${steps.length} — ${steps[4].title}`);
+        await odProv.write(buildDrivePayload());
+        app.cloudSaveState = 'saved';
+        app.lastCloudSaveAt = Date.now();
+        await saveStore({ pushDrive: false });
+        setStepState(4, 'is-done', '✓ Synchronisé');
+        renderApp();
+      } else {
+        await syncAllWithGoogle({
+          interactive: needsAuth,
+          onProgress: ({ index, state: st, badge, detail }) => {
+            lastActiveIdx = index;
+            if (st === 'active') {
+              setStepState(index, 'is-active', `<span class="cloud-step-spinner" aria-hidden="true"></span> ${escapeHtml(badge || 'En cours…')}`, detail);
+              const pct = Math.round(((index + 0.5) / steps.length) * 100);
+              setProgress(pct, `Étape ${index + 1} / ${steps.length} — ${steps[index].title}`);
+            } else if (st === 'done') {
+              setStepState(index, 'is-done', `✓ ${escapeHtml(badge || 'Terminé')}`, detail);
+              const pct = Math.round(((index + 1) / steps.length) * 100);
+              setProgress(pct, index === steps.length - 1 ? '✓ Synchronisation terminée' : `Étape ${index + 1} / ${steps.length} terminée`);
+            }
+          }
+        });
+      }
 
       const nowTime = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      setProgress(100, '✓ Synchronisation complète terminée');
+      setProgress(100, oneDriveOnly ? '✓ Synchronisation OneDrive terminée' : '✓ Synchronisation complète terminée');
       if (footerEl) footerEl.textContent = `Synchronisation terminée avec succès à ${nowTime} ✓`;
       finishButtons({ allowRetry: false, primaryLabel: '✓ Terminer' });
     } catch (err) {
@@ -5468,6 +5560,11 @@ function bindActiveViewEvents() {
   const setOdConnectBtn = $('#btn-set-onedrive-connect');
   if (setOdConnectBtn) {
     setOdConnectBtn.onclick = connectOneDriveAccount;
+  }
+
+  const setOdSyncBtn = $('#btn-set-onedrive-sync');
+  if (setOdSyncBtn) {
+    setOdSyncBtn.onclick = () => openSyncProgressModal({ oneDriveOnly: true });
   }
 
   const setOdDisconnectBtn = $('#btn-set-onedrive-disconnect');
