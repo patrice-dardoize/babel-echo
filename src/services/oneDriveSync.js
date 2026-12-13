@@ -5,6 +5,7 @@ import { openOAuthPopup } from './oauthPopup.js';
 const MS_AUTH_ENDPOINT = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize';
 const MS_TOKEN_ENDPOINT = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/token';
 const GRAPH_ME = 'https://graph.microsoft.com/v1.0/me';
+const GRAPH_ME_PHOTO = 'https://graph.microsoft.com/v1.0/me/photo/$value';
 const GRAPH_APPROOT_FILE =
   'https://graph.microsoft.com/v1.0/me/drive/special/approot:/babel-echo-data.json:/content';
 const SESSION_KV_KEY = 'onedrive_session';
@@ -12,6 +13,45 @@ const SESSION_KV_KEY = 'onedrive_session';
 let accessToken = null;
 let tokenExpiresAt = 0;
 let cachedEmail = null;
+let cachedName = null;
+let cachedPicture = null;
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function fetchOneDrivePhotoDataUrl(token) {
+  try {
+    const res = await fetch(GRAPH_ME_PHOTO, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    if (!blob || !blob.size) return null;
+    return await blobToDataUrl(blob);
+  } catch {
+    return null;
+  }
+}
+
+async function persistOneDriveSession() {
+  try {
+    await kvSet(SESSION_KV_KEY, {
+      accessToken,
+      tokenExpiresAt,
+      email: cachedEmail,
+      name: cachedName,
+      picture: cachedPicture
+    });
+  } catch {
+    // Ignore quota errors
+  }
+}
 
 function getRedirectUri() {
   return window.location.origin + window.location.pathname;
@@ -22,9 +62,18 @@ export async function restoreOneDriveSession() {
     const saved = await kvGet(SESSION_KV_KEY, null);
     if (!saved) return getOneDriveSession();
     if (saved.email) cachedEmail = saved.email;
+    if (saved.name) cachedName = saved.name;
+    if (saved.picture) cachedPicture = saved.picture;
     if (saved.accessToken && Number(saved.tokenExpiresAt) > Date.now()) {
       accessToken = saved.accessToken;
       tokenExpiresAt = Number(saved.tokenExpiresAt);
+      if (!cachedPicture && navigator.onLine) {
+        const pic = await fetchOneDrivePhotoDataUrl(accessToken);
+        if (pic) {
+          cachedPicture = pic;
+          await persistOneDriveSession();
+        }
+      }
     } else {
       accessToken = null;
       tokenExpiresAt = 0;
@@ -41,6 +90,8 @@ export function getOneDriveSession() {
     connected: valid,
     email: valid ? cachedEmail : null,
     knownEmail: cachedEmail || null,
+    name: cachedName || null,
+    picture: cachedPicture || null,
     expiresAt: tokenExpiresAt || 0
   };
 }
@@ -49,6 +100,8 @@ export async function disconnectOneDrive() {
   accessToken = null;
   tokenExpiresAt = 0;
   cachedEmail = null;
+  cachedName = null;
+  cachedPicture = null;
   try {
     await kvDel(SESSION_KV_KEY);
   } catch {
@@ -123,23 +176,18 @@ export async function connectOneDrive(clientId) {
   accessToken = tokenJson.access_token;
   tokenExpiresAt = Date.now() + Math.max(120, Number(tokenJson.expires_in || 3600) - 60) * 1000;
 
-  const meRes = await fetch(GRAPH_ME, {
-    headers: { Authorization: `Bearer ${accessToken}` }
-  });
+  const [meRes, photoUrl] = await Promise.all([
+    fetch(GRAPH_ME, { headers: { Authorization: `Bearer ${accessToken}` } }),
+    fetchOneDrivePhotoDataUrl(accessToken)
+  ]);
   if (meRes.ok) {
     const me = await meRes.json();
     cachedEmail = me.mail || me.userPrincipalName || null;
+    cachedName = me.displayName || null;
   }
+  cachedPicture = photoUrl || null;
 
-  try {
-    await kvSet(SESSION_KV_KEY, {
-      accessToken,
-      tokenExpiresAt,
-      email: cachedEmail
-    });
-  } catch {
-    // Ignore quota errors
-  }
+  await persistOneDriveSession();
 
   return getOneDriveSession();
 }

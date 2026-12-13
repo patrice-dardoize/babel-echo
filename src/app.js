@@ -56,6 +56,7 @@ import {
   updateGoogleCalendarEvent
 } from './services/googleCalendar.js';
 import { fetchGoogleContactGroups, fetchGoogleContacts } from './services/googleContacts.js';
+import { getOneDriveSession } from './services/oneDriveSync.js';
 import {
   attachAddressAutocomplete,
   closeAddressAutocomplete
@@ -908,18 +909,19 @@ function isMobileViewport() {
   return window.innerWidth <= 820;
 }
 
-function buildFallbackAvatarSvg(nameOrEmail = '') {
+function buildFallbackAvatarSvg(nameOrEmail = '', { from = '#0284c7', to = '#10b981', idSuffix = 'g' } = {}) {
+  const gradId = `be-av-bg-${idSuffix}`;
   const initial = String(nameOrEmail || '').trim().charAt(0).toUpperCase();
   if (initial && /[A-Z0-9]/.test(initial)) {
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="38" height="38">
-      <defs><linearGradient id="be-av-bg" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#0284c7"/><stop offset="100%" stop-color="#10b981"/></linearGradient></defs>
-      <rect width="64" height="64" fill="url(#be-av-bg)"/>
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="38" height="38" style="display:block;width:100%;height:100%;">
+      <defs><linearGradient id="${gradId}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${from}"/><stop offset="100%" stop-color="${to}"/></linearGradient></defs>
+      <rect width="64" height="64" fill="url(#${gradId})"/>
       <text x="32" y="42" text-anchor="middle" fill="#ffffff" font-family="system-ui,sans-serif" font-size="28" font-weight="700">${escapeHtml(initial)}</text>
     </svg>`;
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="38" height="38">
-    <defs><linearGradient id="be-av-bg" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#0284c7"/><stop offset="100%" stop-color="#10b981"/></linearGradient></defs>
-    <rect width="64" height="64" fill="url(#be-av-bg)"/>
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="38" height="38" style="display:block;width:100%;height:100%;">
+    <defs><linearGradient id="${gradId}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${from}"/><stop offset="100%" stop-color="${to}"/></linearGradient></defs>
+    <rect width="64" height="64" fill="url(#${gradId})"/>
     <circle cx="32" cy="24" r="11" fill="#f8fafc" fill-opacity="0.92"/>
     <path d="M13 56c2-11 10-17 19-17s17 6 19 17" fill="#f8fafc" fill-opacity="0.92"/>
   </svg>`;
@@ -2149,8 +2151,19 @@ function renderSettingsView() {
   if (app.settingsTab === 'google') {
     const session = getGoogleSession();
     const odProv = getStorageProvider('oneDrive');
+    const odSession = getOneDriveSession();
     const odConnected = Boolean(odProv?.isConnected());
     const odEmail = odProv?.getEmail() || '';
+    const googleAvatarHtml = session.connected
+      ? session.picture
+        ? `<img src="${escapeHtml(session.picture)}" referrerpolicy="no-referrer" alt="${escapeHtml(session.name || session.email || 'Google')}" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><span style="display:none;width:100%;height:100%;">${buildFallbackAvatarSvg(session.name || session.email, { idSuffix: 'acc-g' })}</span>`
+        : buildFallbackAvatarSvg(session.name || session.email, { idSuffix: 'acc-g' })
+      : 'G';
+    const odAvatarHtml = odConnected
+      ? odSession.picture
+        ? `<img src="${escapeHtml(odSession.picture)}" referrerpolicy="no-referrer" alt="${escapeHtml(odSession.name || odEmail || 'OneDrive')}" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><span style="display:none;width:100%;height:100%;">${buildFallbackAvatarSvg(odSession.name || odEmail, { from: '#0ea5e9', to: '#2563eb', idSuffix: 'acc-od' })}</span>`
+        : buildFallbackAvatarSvg(odSession.name || odEmail, { from: '#0ea5e9', to: '#2563eb', idSuffix: 'acc-od' })
+      : '☁️';
     const activeStorageId = app.settings.storageProvider || 'googleDrive';
     const isGoogleDriveActive = activeStorageId === 'googleDrive';
     const isOneDriveActive = activeStorageId === 'oneDrive';
@@ -2181,11 +2194,11 @@ function renderSettingsView() {
         <div class="glass-card settings-subcard">
           <div class="field-row">
             <div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1 1 220px;">
-              <div style="width:38px;height:38px;border-radius:9999px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;flex-shrink:0;${
+              <div style="width:40px;height:40px;border-radius:9999px;overflow:hidden;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;flex-shrink:0;${
                 session.connected
-                  ? 'background:var(--accent-grad);color:#ffffff;'
+                  ? 'border:2px solid rgba(52, 211, 153, 0.78);box-shadow:0 3px 10px rgba(0,0,0,0.22);'
                   : 'background:var(--glass-bg);border:1px dashed var(--glass-border-strong);color:var(--text-muted);'
-              }">G</div>
+              }">${googleAvatarHtml}</div>
               <div style="min-width:0;">
                 <div style="font-weight:700;font-size:14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
                   <span>${session.connected ? escapeHtml(session.email || 'Compte Google') : 'Compte Google'}</span>
@@ -2223,11 +2236,11 @@ function renderSettingsView() {
         <div class="glass-card settings-subcard">
           <div class="field-row">
             <div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1 1 220px;">
-              <div style="width:38px;height:38px;border-radius:9999px;display:flex;align-items:center;justify-content:center;font-size:15px;flex-shrink:0;${
+              <div style="width:40px;height:40px;border-radius:9999px;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:15px;flex-shrink:0;${
                 odConnected
-                  ? 'background:var(--pill-active-bg);border:1px solid var(--pill-active-border);color:var(--pill-active-text);'
+                  ? 'border:2px solid rgba(56, 189, 248, 0.78);box-shadow:0 3px 10px rgba(0,0,0,0.22);'
                   : 'background:var(--glass-bg);border:1px dashed var(--glass-border-strong);color:var(--text-muted);'
-              }">☁️</div>
+              }">${odAvatarHtml}</div>
               <div style="min-width:0;">
                 <div style="font-weight:700;font-size:14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
                   <span>${odConnected ? escapeHtml(odEmail || 'Microsoft OneDrive') : 'Microsoft OneDrive'}</span>
