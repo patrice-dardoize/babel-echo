@@ -1661,6 +1661,7 @@ function renderAgendaView() {
 function getContactAppointmentStats(contacts) {
   const stats = new Map();
   const events = getRawEvents();
+  const nowMs = Date.now();
   for (const ev of events) {
     const match = matchEventToContact(ev, contacts, {
       eventContactLinks: app.store.eventContactLinks || {},
@@ -1669,12 +1670,25 @@ function getContactAppointmentStats(contacts) {
     });
     const cid = match?.contact?.id;
     if (!cid) continue;
-    const entry = stats.get(cid) || { count: 0, lastStartIso: null, lastTs: -Infinity };
+    const entry = stats.get(cid) || {
+      count: 0,
+      lastPastIso: null,
+      lastPastTs: -Infinity,
+      nextFutureIso: null,
+      nextFutureTs: Infinity
+    };
     entry.count += 1;
     const ts = new Date(ev.start).getTime();
-    if (Number.isFinite(ts) && ts > entry.lastTs) {
-      entry.lastTs = ts;
-      entry.lastStartIso = ev.start;
+    if (Number.isFinite(ts)) {
+      if (ts <= nowMs) {
+        if (ts > entry.lastPastTs) {
+          entry.lastPastTs = ts;
+          entry.lastPastIso = ev.start;
+        }
+      } else if (ts < entry.nextFutureTs) {
+        entry.nextFutureTs = ts;
+        entry.nextFutureIso = ev.start;
+      }
     }
     stats.set(cid, entry);
   }
@@ -1686,16 +1700,25 @@ function formatContactRdvMeta(stat, compact = false) {
   if (!count) {
     return `<span class="contact-rdv-meta is-empty">📅 0 RDV</span>`;
   }
-  const dateStr = stat.lastStartIso
-    ? new Intl.DateTimeFormat(getLang() === 'en' ? 'en-GB' : 'fr-FR', {
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric'
-      }).format(new Date(stat.lastStartIso))
-    : '—';
-  return compact
-    ? `<span class="contact-rdv-meta">📅 ${count} RDV · ${escapeHtml(dateStr)}</span>`
-    : `<span class="contact-rdv-meta">📅 <strong>${count} RDV</strong> · Dernier RDV : <strong>${escapeHtml(dateStr)}</strong></span>`;
+  const fmt = (iso) =>
+    new Intl.DateTimeFormat(getLang() === 'en' ? 'en-GB' : 'fr-FR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: compact ? '2-digit' : 'numeric'
+    }).format(new Date(iso));
+
+  const pills = [`<span class="contact-rdv-meta">📅 <strong>${count} RDV</strong></span>`];
+  if (stat.lastPastIso) {
+    pills.push(
+      `<span class="contact-rdv-meta is-past">Dernier : <strong>${escapeHtml(fmt(stat.lastPastIso))}</strong></span>`
+    );
+  }
+  if (stat.nextFutureIso) {
+    pills.push(
+      `<span class="contact-rdv-meta is-next">Prochain : <strong>${escapeHtml(fmt(stat.nextFutureIso))}</strong></span>`
+    );
+  }
+  return `<span class="contact-rdv-meta-row">${pills.join('')}</span>`;
 }
 
 function renderContactsView() {
