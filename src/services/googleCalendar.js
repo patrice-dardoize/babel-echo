@@ -96,18 +96,19 @@ export async function ensureDedicatedCalendar(existingCalendars = null) {
   );
 }
 
-export async function fetchUpcomingGoogleEvents(calendars, { daysAhead = 15 } = {}) {
+export async function fetchUpcomingGoogleEvents(calendars, { daysAhead = 15, daysBack = 365 } = {}) {
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
+  const startRange = new Date(startOfToday.getTime() - Math.max(0, daysBack) * 86400000);
   const endRange = new Date(startOfToday.getTime() + daysAhead * 86400000);
 
-  const timeMin = encodeURIComponent(startOfToday.toISOString());
+  const timeMin = encodeURIComponent(startRange.toISOString());
   const timeMax = encodeURIComponent(endRange.toISOString());
 
   const allEvents = [];
   for (const cal of calendars) {
     const calId = encodeURIComponent(cal.id);
-    const url = `${CAL_BASE}/calendars/${calId}/events?singleEvents=true&orderBy=startTime&timeMin=${timeMin}&timeMax=${timeMax}&maxResults=250`;
+    const url = `${CAL_BASE}/calendars/${calId}/events?singleEvents=true&orderBy=startTime&timeMin=${timeMin}&timeMax=${timeMax}&maxResults=1000`;
     const res = await googleApiFetch(url);
     if (!res.ok) continue;
     const data = await res.json();

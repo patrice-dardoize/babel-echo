@@ -821,15 +821,17 @@ async function syncAllWithGoogle({ interactive = false, onProgress = null } = {}
       detail: `Calendrier actif : « ${activeCal.summary} »${uploadedLocalCount > 0 ? ` · ${uploadedLocalCount} RDV local transféré` : ''}`
     });
 
-    // 3. Fetch upcoming events from the single active synced calendar (15 days)
+    // 3. Fetch events from the single active synced calendar (past 365d for Contacts history + 16d ahead)
     report({ index: 2, state: 'active', badge: 'Chargement…' });
-    app.store.googleEventsCache = await fetchUpcomingGoogleEvents([activeCal], { daysAhead: 16 });
-    const evCount = app.store.googleEventsCache.length;
+    app.store.googleEventsCache = await fetchUpcomingGoogleEvents([activeCal], { daysAhead: 16, daysBack: 365 });
+    const startTodayMs = new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate()).getTime();
+    const upcomingCount = app.store.googleEventsCache.filter((ev) => new Date(ev.start).getTime() >= startTodayMs).length;
+    const evCount = upcomingCount;
     report({
       index: 2,
       state: 'done',
       badge: `${evCount} RDV`,
-      detail: `${evCount} rendez-vous à venir chargés depuis « ${activeCal.summary} »`
+      detail: `${evCount} rendez-vous à venir chargés depuis « ${activeCal.summary} » (${app.store.googleEventsCache.length} au total avec l’historique)`
     });
 
     // 4. Fetch Google Contacts
@@ -1656,6 +1658,46 @@ function renderAgendaView() {
 
 /* -------------------- View 3: Répertoires (Contacts multi-sources) -------------------- */
 
+function getContactAppointmentStats(contacts) {
+  const stats = new Map();
+  const events = getRawEvents();
+  for (const ev of events) {
+    const match = matchEventToContact(ev, contacts, {
+      eventContactLinks: app.store.eventContactLinks || {},
+      learnedAliases: app.store.learnedAliases || {},
+      defaultCountryCode: app.settings.defaultCountryCode || '+33'
+    });
+    const cid = match?.contact?.id;
+    if (!cid) continue;
+    const entry = stats.get(cid) || { count: 0, lastStartIso: null, lastTs: -Infinity };
+    entry.count += 1;
+    const ts = new Date(ev.start).getTime();
+    if (Number.isFinite(ts) && ts > entry.lastTs) {
+      entry.lastTs = ts;
+      entry.lastStartIso = ev.start;
+    }
+    stats.set(cid, entry);
+  }
+  return stats;
+}
+
+function formatContactRdvMeta(stat, compact = false) {
+  const count = stat?.count || 0;
+  if (!count) {
+    return `<span class="contact-rdv-meta is-empty">📅 0 RDV</span>`;
+  }
+  const dateStr = stat.lastStartIso
+    ? new Intl.DateTimeFormat(getLang() === 'en' ? 'en-GB' : 'fr-FR', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric'
+      }).format(new Date(stat.lastStartIso))
+    : '—';
+  return compact
+    ? `<span class="contact-rdv-meta">📅 ${count} RDV · ${escapeHtml(dateStr)}</span>`
+    : `<span class="contact-rdv-meta">📅 <strong>${count} RDV</strong> · Dernier RDV : <strong>${escapeHtml(dateStr)}</strong></span>`;
+}
+
 function renderContactsView() {
   const enabledDirs = getEnabledDirectories();
   const activeOrder = getActiveDirectoryOrder();
@@ -1664,6 +1706,7 @@ function renderContactsView() {
   }
 
   const all = getMergedContacts();
+  const rdvStatsByContact = getContactAppointmentStats(all);
   const counts = {
     all: all.length,
     google: all.filter((c) => c.source === 'google').length,
@@ -1705,6 +1748,7 @@ function renderContactsView() {
           : filtered
               .map((c) => {
                 const viewMode = app.settings.viewMode || 'cards';
+                const rdvStat = rdvStatsByContact.get(c.id);
                 const editBtn =
                   c.source === 'app' || c.source === 'phone'
                     ? `<button type="button" class="glass-btn glass-btn-sm" data-edit-contact="${escapeHtml(c.id)}" title="Modifier">✏️</button>`
@@ -1717,6 +1761,7 @@ function renderContactsView() {
                         <strong style="font-size:13.5px;">${escapeHtml(getContactDisplayName(c))}</strong>
                         <span class="mono" style="font-size:12.5px;color:var(--text-muted);">${escapeHtml(c.phoneDisplay)}</span>
                         ${renderSourcePill(c.source)}
+                        ${formatContactRdvMeta(rdvStat, true)}
                       </div>
                       <div class="rdv-actions-group">
                         <button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-rdv-from-contact="${escapeHtml(c.id)}" title="${escapeHtml(t('btnNewRdvShort'))}">📅</button>
@@ -1740,6 +1785,7 @@ function renderContactsView() {
                           ${c.email ? `<span class="contact-note">· ✉ ${escapeHtml(c.email)}</span>` : ''}
                           ${c.note ? `<span class="contact-note">· ${escapeHtml(c.note)}</span>` : ''}
                         </div>
+                        <div style="margin-top:4px;">${formatContactRdvMeta(rdvStat, false)}</div>
                       </div>
                       <div class="rdv-actions-group">
                         <button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-rdv-from-contact="${escapeHtml(c.id)}">📅 ${t('btnNewRdvShort')}</button>
@@ -1760,6 +1806,7 @@ function renderContactsView() {
                         </div>
                         ${renderSourcePill(c.source)}
                       </div>
+                      <div style="margin-top:7px;">${formatContactRdvMeta(rdvStat, false)}</div>
                       ${c.email ? `<div class="contact-note" style="margin-top:5px;">✉ ${escapeHtml(c.email)}</div>` : ''}
                       ${c.note ? `<div class="contact-note" style="margin-top:4px;">${escapeHtml(c.note)}</div>` : ''}
                       ${
@@ -3592,12 +3639,12 @@ function openSmsCustomizeModal(eventKey) {
 
     const smsPayload = `SMSTO:${normalizePhone(contact.phone, app.settings.defaultCountryCode)}:${text}`;
     try {
-      const svg = renderQrSvg(smsPayload, 118);
+      const svg = renderQrSvg(smsPayload, 184);
       qrWrap.innerHTML = `
         <div class="qr-box">${svg}</div>
-        <div style="flex:1;min-width:170px;font-size:12px;color:var(--text-muted);">
-          <strong>Code QR SMS (depuis Windows)</strong><br>
-          Scannez avec votre téléphone Android pour ouvrir le SMS déjà pré-rempli, ou cliquez sur <em>Valider (Prêt)</em> pour le retrouver dans l’application Android via votre stockage en ligne.
+        <div style="flex:1;min-width:170px;font-size:12px;color:var(--text-muted);line-height:1.45;">
+          <strong style="color:var(--text-main);">Code QR SMS (depuis Windows)</strong><br>
+          Scannez avec l’appareil photo ou Google Lens sur Android pour ouvrir le SMS déjà pré-rempli, ou cliquez sur <em>Valider (Prêt)</em> pour le retrouver dans l’application Android via votre stockage en ligne.
         </div>
       `;
     } catch {
