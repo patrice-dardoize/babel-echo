@@ -1021,7 +1021,8 @@ function renderShellChrome() {
     }
   }
 
-  if (app.settings.demoMode) {
+  const isMobMenuOpen = isMobileViewport() && app.openDropdown === 'mobnav';
+  if (app.settings.demoMode && !isMobMenuOpen) {
     demoBanner.classList.remove('hidden');
     $('#lbl-demo-banner').textContent = t('demoBannerText');
     $('#btn-demo-connect-google').textContent = t('demoBannerBtn');
@@ -1105,8 +1106,10 @@ function renderShellChrome() {
     `
     : '';
 
-  // Mobile Screen Title Trigger + Popup Menu (<= 820px)
+  // Mobile Screen Title Header (non-clickable) + Full-Area Menu below Topbar (<= 820px)
   const mobWrap = $('#mobile-nav-wrap');
+  const mobOverlay = $('#mobile-menu-overlay');
+  const appBody = $('#app-body');
   if (mobWrap) {
     let curIcon = '💬';
     let curLabel = t('navRelances');
@@ -1119,61 +1122,86 @@ function renderShellChrome() {
       curIcon = curItem.icon;
       curLabel = curItem.label;
     }
-    const mobOpen = app.openDropdown === 'mobnav';
 
     mobWrap.innerHTML = `
-      <button type="button" class="glass-panel mob-menu-trigger" data-dd-toggle="mobnav" aria-expanded="${mobOpen}">
-        <span style="display:inline-flex;align-items:center;gap:10px;min-width:0;">
-          <span class="nav-icon">${curIcon}</span>
-          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(curLabel)}</span>
-        </span>
-        <span style="font-size:12px;opacity:0.8;">${mobOpen ? '▴' : '▾'}</span>
-      </button>
-      ${
-        mobOpen
-          ? `<div class="mob-menu-popup">
-              <div>
-                <div class="mob-menu-sec-title">${escapeHtml(t('navTitle'))}</div>
-                <div class="nav-items">
-                  ${primaryItems
-                    .map(
-                      (item) => `
-                    <button type="button" class="nav-item ${app.nav === item.id ? 'active' : ''}" data-nav="${item.id}">
-                      <span class="nav-icon">${item.icon}</span>
-                      <span class="nav-label">${escapeHtml(item.label)}</span>
-                      <span class="nav-badge ${item.primary ? 'is-primary' : ''}">${item.badge}</span>
-                    </button>`
-                    )
-                    .join('')}
-                </div>
-              </div>
-
-              <div class="mob-menu-sep">
-                <div class="mob-menu-sec-title">${escapeHtml(t('settingsTitle'))}</div>
-                <div class="nav-items">
-                  ${settingsTopics
-                    .map(
-                      (topic) => `
-                    <button type="button" class="nav-item ${app.nav === 'settings' && app.settingsTab === topic.id ? 'active' : ''}" data-stab="${topic.id}">
-                      <span class="nav-icon">${topic.icon}</span>
-                      <span class="nav-label">${escapeHtml(topic.label)}</span>
-                    </button>`
-                    )
-                    .join('')}
-                </div>
-              </div>
-
-              <div class="mob-menu-sep">
-                <button type="button" class="nav-item nav-item-lock" data-mob-lock="1">
-                  <span class="nav-icon">🔒</span>
-                  <span class="nav-label">${escapeHtml(t('lockBtn'))}</span>
-                  <span class="lock-status-chip ${lockReady ? 'ready' : ''}">${lockBadgeText}</span>
-                </button>
-              </div>
-            </div>`
-          : ''
-      }
+      <div class="glass-panel mob-screen-header">
+        <span class="nav-icon">${curIcon}</span>
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(curLabel)}</span>
+      </div>
     `;
+  }
+
+  if (appBody) {
+    appBody.classList.toggle('hidden', isMobMenuOpen);
+  }
+  if (mobOverlay) {
+    mobOverlay.classList.toggle('hidden', !isMobMenuOpen);
+    if (isMobMenuOpen) {
+      mobOverlay.innerHTML = `
+        <div class="mob-menu-top">
+          <div class="mob-menu-sec">
+            <button type="button" class="sidebar-section-toggle" data-mob-toggle-sec="nav" aria-expanded="${navOpen}">
+              <span>${navOpen ? '▾' : '▸'}</span>
+              <span>${escapeHtml(t('navTitle'))}</span>
+            </button>
+            <div class="nav-items ${navOpen ? '' : 'hidden'}">
+              ${primaryItems
+                .map(
+                  (item) => `
+                <button type="button" class="nav-item ${app.nav === item.id ? 'active' : ''}" data-nav="${item.id}">
+                  <span class="nav-icon">${item.icon}</span>
+                  <span class="nav-label">${escapeHtml(item.label)}</span>
+                  <span class="nav-badge ${item.primary ? 'is-primary' : ''}">${item.badge}</span>
+                </button>`
+                )
+                .join('')}
+            </div>
+          </div>
+
+          <div class="mob-menu-sep mob-menu-sec">
+            <button type="button" class="sidebar-section-toggle" data-mob-toggle-sec="settings" aria-expanded="${settingsOpen}">
+              <span>${settingsOpen ? '▾' : '▸'}</span>
+              <span>${escapeHtml(t('settingsTitle'))}</span>
+            </button>
+            <div class="nav-items ${settingsOpen ? '' : 'hidden'}">
+              ${settingsTopics
+                .map(
+                  (topic) => `
+                <button type="button" class="nav-item ${app.nav === 'settings' && app.settingsTab === topic.id ? 'active' : ''}" data-stab="${topic.id}">
+                  <span class="nav-icon">${topic.icon}</span>
+                  <span class="nav-label">${escapeHtml(topic.label)}</span>
+                </button>`
+                )
+                .join('')}
+            </div>
+          </div>
+        </div>
+
+        <div class="mob-menu-sep">
+          <button type="button" class="nav-item nav-item-lock" data-mob-lock="1">
+            <span class="nav-icon">🔒</span>
+            <span class="nav-label">${escapeHtml(t('lockBtn'))}</span>
+            <span class="lock-status-chip ${lockReady ? 'ready' : ''}">${lockBadgeText}</span>
+          </button>
+        </div>
+      `;
+      mobOverlay.onclick = (e) => e.stopPropagation();
+      mobOverlay.querySelectorAll('[data-mob-toggle-sec]').forEach((btn) => {
+        btn.onclick = async (e) => {
+          e.stopPropagation();
+          if (btn.dataset.mobToggleSec === 'nav') {
+            app.settings.navMenuOpen = !(app.settings.navMenuOpen !== false);
+          } else {
+            app.settings.settingsMenuOpen = !(app.settings.settingsMenuOpen !== false);
+          }
+          await saveSettings();
+          renderApp();
+        };
+      });
+    } else {
+      mobOverlay.innerHTML = '';
+      mobOverlay.onclick = null;
+    }
   }
 
   $$('[data-nav]').forEach((btn) => {
@@ -1462,26 +1490,64 @@ function renderAgendaView() {
     groups.get(key).items.push(item);
   }
 
+  const activeCalName = activeCal?.summary || 'Babel Echo';
+  const activeCalColor = activeCal?.backgroundColor || '#10b981';
+  const session = getGoogleSession();
+  const odConnected = Boolean(getStorageProvider('oneDrive')?.isConnected());
+  const calModeNote = session.connected && !app.settings.demoMode
+    ? ''
+    : odConnected
+      ? ' (sauvé sur OneDrive)'
+      : ' (local)';
+  const calLabelHtml = `
+    <span style="display:inline-flex;align-items:center;gap:6px;font-weight:700;color:var(--text-main);">
+      <span class="cal-dot" style="background:${escapeHtml(activeCalColor)}"></span>
+      <span>${escapeHtml(activeCalName)}${calModeNote}</span>
+    </span>`;
+
+  const addBadgeCard =
+    viewMode === 'compact'
+      ? `
+        <button id="btn-agenda-new-rdv" type="button" class="glass-card agenda-compact-row agenda-add-card">
+          <div style="display:flex;align-items:center;gap:9px;min-width:0;">
+            <span class="agenda-add-plus agenda-add-plus-sm">+</span>
+            <strong style="font-size:13.5px;">Nouveau rendez-vous</strong>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-muted);flex-shrink:0;">
+            <span>Calendrier :</span>
+            ${calLabelHtml}
+          </div>
+        </button>`
+      : viewMode === 'cards'
+        ? `
+          <button id="btn-agenda-new-rdv" type="button" class="glass-card agenda-card agenda-add-card">
+            <span class="agenda-add-plus agenda-add-plus-lg">+</span>
+            <div style="display:flex;flex-direction:column;gap:4px;align-items:center;">
+              <div style="font-weight:700;font-size:14.5px;">Nouveau rendez-vous</div>
+              <div style="font-size:12px;color:var(--text-muted);display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;">
+                <span>Création dans</span>
+                ${calLabelHtml}
+              </div>
+            </div>
+          </button>`
+        : `
+          <button id="btn-agenda-new-rdv" type="button" class="glass-card agenda-event-row agenda-add-card">
+            <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+              <span class="agenda-add-plus agenda-add-plus-md">+</span>
+              <div style="min-width:0;">
+                <div style="font-weight:700;font-size:14.5px;">Nouveau rendez-vous</div>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:2px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span>Sera créé dans le calendrier</span>
+                  ${calLabelHtml}
+                </div>
+              </div>
+            </div>
+            <span style="font-size:12px;font-weight:600;padding:4px 10px;border-radius:9999px;background:var(--pill-active-bg);border:1px solid var(--pill-active-border);color:var(--pill-active-text);flex-shrink:0;">+ Créer</span>
+          </button>`;
+
   return `
-    <div class="glass-panel toolbar">
-      <div>
-        <h2 style="margin:0;font-size:16px;">Rendez-vous</h2>
-        <p style="margin:3px 0 0;font-size:12.5px;color:var(--text-muted);display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
-          <span>Calendrier synchronisé :</span>
-          ${
-            activeCal
-              ? `<span style="display:inline-flex;align-items:center;gap:6px;font-weight:700;color:var(--text-main);">
-                   <span class="cal-dot" style="background:${escapeHtml(activeCal.backgroundColor || '#10b981')}"></span>
-                   ${escapeHtml(activeCal.summary)}
-                 </span>`
-              : `<strong>Aucun calendrier connecté</strong>`
-          }
-        </p>
-      </div>
-      <div class="toolbar-group">
-        <button id="btn-agenda-pick-cal" type="button" class="glass-btn">⚙ Changer de calendrier</button>
-        <button id="btn-agenda-new-rdv" type="button" class="glass-btn glass-btn-primary">${t('btnNewRdv')}</button>
-      </div>
+    <div class="agenda-grid-${viewMode}">
+      ${addBadgeCard}
     </div>
 
     <div>
@@ -1628,35 +1694,16 @@ function renderContactsView() {
   });
 
   const medals = ['🥇', '🥈', '🥉'];
-  const prioLabel = activeOrder.length
-    ? activeOrder
-        .map((s, idx) => `${activeOrder.length >= 2 ? `${medals[idx]} ` : ''}${s === 'app' ? t('sourceApp') : s === 'google' ? t('sourceGoogle') : t('sourcePhone')}`)
-        .join(' › ')
-    : 'Aucun répertoire activé';
 
   return `
-    <div class="glass-panel toolbar">
-      <div>
-        <h2 style="margin:0;font-size:16px;">Répertoires unifiés</h2>
-        <p style="margin:3px 0 0;font-size:12.5px;color:var(--text-muted);">
-          Priorité active : <strong>${escapeHtml(prioLabel)}</strong> · <button type="button" data-stab-inline="directories" style="background:none;border:none;padding:0;color:var(--pill-active-text);text-decoration:underline;cursor:pointer;font-size:12.5px;">Configurer</button>
-        </p>
-      </div>
-      <div class="toolbar-group">
-        <button id="btn-pick-phone-contacts" type="button" class="glass-btn">📱 ${t('btnImportPhone')}</button>
-        <button id="btn-import-vcf" type="button" class="glass-btn" title="Importer un fichier contacts (.vcf) dans le répertoire Téléphone">📂 ${t('btnImportVcf')}</button>
-        <button id="btn-import-csv" type="button" class="glass-btn" title="Importer un fichier CSV dans le répertoire Babel Echo">📄 ${t('btnImportCsv')}</button>
-        <button id="btn-new-app-contact" type="button" class="glass-btn glass-btn-primary">${t('btnNewContact')}</button>
-      </div>
-    </div>
-
     <div class="glass-panel toolbar">
       <div class="toolbar-group">
         <button type="button" class="glass-btn glass-btn-sm ${app.contactSourceFilter === 'all' ? 'glass-btn-active' : ''}" data-cfilter="all">${t('sourceAll')} (${counts.all})</button>
         ${activeOrder
-          .map((id) => {
+          .map((id, idx) => {
             const def = DIRECTORY_DEFS.find((d) => d.id === id);
-            return `<button type="button" class="glass-btn glass-btn-sm ${app.contactSourceFilter === id ? 'glass-btn-active' : ''}" data-cfilter="${id}">${def.icon} ${escapeHtml(t(def.nameKey))} (${counts[id]})</button>`;
+            const medal = medals[idx] || '';
+            return `<button type="button" class="glass-btn glass-btn-sm ${app.contactSourceFilter === id ? 'glass-btn-active' : ''}" data-cfilter="${id}" title="Priorité n°${idx + 1}">${medal} ${def.icon} ${escapeHtml(t(def.nameKey))} (${counts[id]})</button>`;
           })
           .join('')}
       </div>
@@ -1882,7 +1929,7 @@ function renderTemplatesView() {
     <div class="templates-layout">
       <aside class="glass-panel" style="padding:14px;display:flex;flex-direction:column;gap:10px;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-          <strong style="font-size:14px;">Modèles de SMS</strong>
+          <strong style="font-size:14px;">${escapeHtml(t('navTemplates'))}</strong>
           <button id="btn-add-template" type="button" class="glass-btn glass-btn-sm glass-btn-primary">+ Nouveau</button>
         </div>
         <div style="display:flex;flex-direction:column;gap:7px;">
