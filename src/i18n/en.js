@@ -5,7 +5,7 @@ export const en = {
   navRelances: 'SMS Reminders',
   navAgenda: 'Appointments',
   navContacts: 'Contacts',
-  navTemplates: 'Reminder messages',
+  navTemplates: 'Reminder',
   navSettings: 'Settings',
   horizonToday: 'Today',
   horizonTomorrow: 'Tomorrow',
