@@ -971,6 +971,24 @@ function renderShellChrome() {
     `;
   }
 
+  // Brand App Icon overlay badge (☰ burger when menu closed/collapsed; ‹ on desktop or ✕ on mobile when open)
+  const brandBtn = $('#btn-brand-home');
+  const brandBurger = $('#brand-menu-burger-svg');
+  const brandOpen = $('#brand-menu-open-svg');
+  const brandClose = $('#brand-menu-close-svg');
+  if (brandBtn && brandBurger && brandOpen && brandClose) {
+    const isMob = isMobileViewport();
+    const isMenuOpen = isMob ? app.openDropdown === 'mobnav' : !app.settings.navCollapsed;
+    brandBtn.classList.toggle('is-menu-closed', !isMenuOpen);
+    brandBtn.setAttribute('aria-expanded', String(isMenuOpen));
+    brandBurger.classList.toggle('hidden', isMenuOpen);
+    brandOpen.classList.toggle('hidden', !isMenuOpen || isMob);
+    brandClose.classList.toggle('hidden', !isMenuOpen || !isMob);
+    brandBtn.title = isMenuOpen
+      ? (isMob ? 'Menu ouvert — Cliquer pour fermer' : 'Menu latéral ouvert — Cliquer pour replier')
+      : (isMob ? 'Menu fermé — Cliquer pour ouvrir' : 'Menu latéral replié — Cliquer pour déplier');
+  }
+
   // Google Account Avatar (preserved even when disconnected, with Pause overlay)
   const session = getGoogleSession();
   const isGoogleActive = Boolean(session.connected && !app.settings.demoMode);

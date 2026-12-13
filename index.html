@@ -41,8 +41,22 @@
     <!-- Top Header (Babel Liquid Glass) -->
     <header id="app-topbar" class="topbar glass-panel">
       <div class="topbar-left">
-        <button id="btn-brand-home" class="brand-btn" type="button" title="Replier / déplier le menu">
+        <button id="btn-brand-home" class="brand-btn" type="button" title="Menu latéral ouvert — Cliquer pour replier" aria-expanded="true">
           <img src="./assets/icon.svg" alt="Babel Echo" width="36" height="36" />
+          <span class="brand-menu-dot" aria-hidden="true">
+            <svg id="brand-menu-burger-svg" class="hidden" width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">
+              <line x1="4" y1="6" x2="20" y2="6"/>
+              <line x1="4" y1="12" x2="20" y2="12"/>
+              <line x1="4" y1="18" x2="20" y2="18"/>
+            </svg>
+            <svg id="brand-menu-open-svg" width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 18 9 12 15 6"/>
+            </svg>
+            <svg id="brand-menu-close-svg" class="hidden" width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round">
+              <line x1="6" y1="6" x2="18" y2="18"/>
+              <line x1="18" y1="6" x2="6" y2="18"/>
+            </svg>
+          </span>
         </button>
         <div class="brand-text">
           <div id="brand-title" class="brand-title">Babel Echo</div>
