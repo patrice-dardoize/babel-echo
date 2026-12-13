@@ -121,7 +121,7 @@ const VIEWMODE_ICONS = {
 
 const DIRECTORY_DEFS = [
   { id: 'app', icon: '✦', nameKey: 'sourceApp', descFr: 'Contacts privés Babel Echo (import .csv, synchronisés Windows ⇄ Android).', descEn: 'Private Babel Echo contacts (CSV import, synced across Windows & Android).' },
-  { id: 'google', icon: '🔵', nameKey: 'sourceGoogle', descFr: 'Contacts synchronisés depuis votre compte Google Contacts.', descEn: 'Contacts synced from your Google Contacts account.' },
+  { id: 'google', icon: '🔵', nameKey: 'sourceGoogle', descFr: 'Contacts synchronisés depuis votre compte Google.', descEn: 'Contacts synced from your Google Contacts account.' },
   { id: 'phone', icon: '📱', nameKey: 'sourcePhone', descFr: 'Contacts importés depuis votre téléphone Android ou fichier .vcf.', descEn: 'Contacts imported from your Android phone or .vcf file.' }
 ];
 
@@ -335,7 +335,7 @@ async function pushStateToCloudSilent() {
 async function pullAndMergeFromActiveCloud({ interactive = false } = {}) {
   const provider = getActiveCloudProvider();
   if (!provider?.supportsAutoSave) {
-    throw new Error('Aucun fournisseur cloud sélectionné');
+    throw new Error('Aucun service de stockage en ligne sélectionné');
   }
   if (!provider.isConnected()) {
     if (!interactive) return false;
@@ -871,12 +871,12 @@ async function syncAllWithGoogle({ interactive = false, onProgress = null } = {}
       state: 'done',
       badge: 'Synchronisé',
       detail: pushedCloud
-        ? `État fusionné enregistré sur ${cloudProvider.name} et en local (IndexedDB)`
-        : 'État synchronisé et enregistré localement (IndexedDB)'
+        ? `État fusionné enregistré sur ${cloudProvider.name} et sur cet appareil`
+        : 'État synchronisé et enregistré sur cet appareil'
     });
     showToast(
       uploadedLocalCount > 0
-        ? `Synchronisé avec Google ✓ (${uploadedLocalCount} RDV local envoyé vers Google Calendar)`
+        ? `Synchronisé avec Google ✓ (${uploadedLocalCount} RDV local envoyé vers le calendrier Google)`
         : 'Calendriers, contacts et relances synchronisés avec Google ✓'
     );
     return { uploadedLocalCount, evCount, gCntCount };
@@ -1627,7 +1627,7 @@ function renderContactsView() {
       </div>
       <div class="toolbar-group">
         <button id="btn-pick-phone-contacts" type="button" class="glass-btn">📱 ${t('btnImportPhone')}</button>
-        <button id="btn-import-vcf" type="button" class="glass-btn" title="Importer un fichier vCard (.vcf) dans le répertoire Téléphone">📂 ${t('btnImportVcf')}</button>
+        <button id="btn-import-vcf" type="button" class="glass-btn" title="Importer un fichier contacts (.vcf) dans le répertoire Téléphone">📂 ${t('btnImportVcf')}</button>
         <button id="btn-import-csv" type="button" class="glass-btn" title="Importer un fichier CSV dans le répertoire Babel Echo">📄 ${t('btnImportCsv')}</button>
         <button id="btn-new-app-contact" type="button" class="glass-btn glass-btn-primary">${t('btnNewContact')}</button>
       </div>
@@ -1960,6 +1960,9 @@ function renderSettingsView() {
     const odProv = getStorageProvider('oneDrive');
     const odConnected = Boolean(odProv?.isConnected());
     const odEmail = odProv?.getEmail() || '';
+    const activeStorageId = app.settings.storageProvider || 'googleDrive';
+    const isGoogleDriveActive = activeStorageId === 'googleDrive';
+    const isOneDriveActive = activeStorageId === 'oneDrive';
     const hasOdClientId = Boolean((app.settings.oneDriveClientId || APP_CONFIG.oneDriveClientId || '').trim());
     const headerBadgeClass = session.connected ? 'sent' : odConnected ? 'prepared' : 'warn';
     const headerBadgeLabel =
@@ -2001,9 +2004,13 @@ function renderSettingsView() {
                   ${
                     session.connected
                       ? app.lastSyncAt
-                        ? `Dernière synchro : ${new Date(app.lastSyncAt).toLocaleTimeString('fr-FR')} · Calendar, Contacts & Drive`
-                        : 'Calendar, Contacts & Google Drive connectés'
-                      : 'Synchronise Google Calendar, Google Contacts et la sauvegarde Google Drive (Windows ⇄ Android).'
+                        ? `Dernière synchro : ${new Date(app.lastSyncAt).toLocaleTimeString('fr-FR')} · ${isGoogleDriveActive ? 'Calendrier, Contacts et Google Drive' : 'Calendrier et Contacts'}`
+                        : isGoogleDriveActive
+                          ? 'Calendrier, Contacts et Google Drive connectés'
+                          : 'Calendrier Google et Contacts connectés'
+                      : isOneDriveActive
+                        ? 'Synchronise votre calendrier Google et vos contacts Google.'
+                        : 'Synchronise votre calendrier Google, vos contacts et la sauvegarde Google Drive (Windows ⇄ Android).'
                   }
                 </div>
               </div>
@@ -2038,8 +2045,10 @@ function renderSettingsView() {
                 <div style="font-size:12px;color:var(--text-dim);margin-top:2px;">
                   ${
                     odConnected
-                      ? 'Sauvegarde AppFolder active (Windows ⇄ Android).'
-                      : 'Alternative cloud pour sauvegarder vos modèles, contacts Babel Echo et paramètres.'
+                      ? isOneDriveActive
+                        ? 'Stockage actif · Sauvegarde automatique en ligne (Windows ⇄ Android).'
+                        : 'Connecté · Non sélectionné comme stockage actif (voir Stockage & Sauvegarde).'
+                      : 'Alternative en ligne pour sauvegarder vos modèles, contacts Babel Echo et paramètres.'
                   }
                 </div>
               </div>
@@ -2057,13 +2066,13 @@ function renderSettingsView() {
             !odConnected && !APP_CONFIG.oneDriveClientId
               ? `
             <details id="det-onedrive-config" style="padding-top:6px;border-top:1px solid var(--glass-border);font-size:12px;">
-              <summary style="cursor:pointer;color:var(--text-dim);user-select:none;">⚙ Configuration Microsoft Entra / Azure ${hasOdClientId ? '(Client ID renseigné ✓)' : '(requis pour OneDrive)'}</summary>
+              <summary style="cursor:pointer;color:var(--text-dim);user-select:none;">⚙ Configuration avancée Microsoft OneDrive ${hasOdClientId ? '(identifiant renseigné ✓)' : '(requis pour OneDrive)'}</summary>
               <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px;">
                 <label class="field-col">
-                  <span class="field-label" style="margin:0;">Client ID Application Microsoft (Azure / Entra ID)</span>
+                  <span class="field-label" style="margin:0;">Identifiant d’application Microsoft</span>
                   <input id="inp-onedrive-client-id" type="text" class="glass-input mono" style="font-size:12px;" value="${escapeHtml(app.settings.oneDriveClientId || '')}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
                 </label>
-                <span style="color:var(--text-dim);line-height:1.4;">Créez une application SPA dans Microsoft Entra ID avec l’URI de redirection <span class="mono">${escapeHtml(window.location.origin + window.location.pathname)}</span> et les permissions <span class="mono">Files.ReadWrite.AppFolder User.Read</span>.</span>
+                <span style="color:var(--text-dim);line-height:1.4;">Adresse de retour à autoriser : <span class="mono">${escapeHtml(window.location.origin + window.location.pathname)}</span>.</span>
               </div>
             </details>`
               : ''
@@ -2109,7 +2118,7 @@ function renderSettingsView() {
         id: 'google',
         icon: '📅',
         name: 'Calendrier Google',
-        badge: session.connected ? 'Google Calendar' : 'Connexion requise',
+        badge: session.connected ? 'Calendrier Google' : 'Connexion requise',
         desc: 'Synchronise avec un calendrier existant de votre compte Google ou créez-en un nouveau.'
       }
     ];
@@ -2545,9 +2554,9 @@ function renderSettingsView() {
         <div class="glass-card settings-subcard">
           <div class="panel-header" style="align-items:center;">
             <div>
-              <strong style="font-size:14px;">☁️ Emplacement d'enregistrement cloud (multi-Drives)</strong>
+              <strong style="font-size:14px;">☁️ Emplacement de sauvegarde en ligne</strong>
               <p class="settings-desc" style="margin-top:2px;">
-                Enregistrez automatiquement toutes vos données (contacts Babel Echo, modèles, tags d'adresse, statuts SMS) sur Google Drive ou Microsoft OneDrive. Architecture modulaire prête pour d'autres Drives ultérieurement.
+                Enregistrez automatiquement vos données (contacts Babel Echo, modèles, tags d’adresse, statuts SMS et paramètres) sur Google Drive ou Microsoft OneDrive.
               </p>
             </div>
             <span class="state-badge ${activeProv.supportsAutoSave ? (activeConnected ? 'sent' : 'warn') : 'to_prepare'}">
@@ -2586,7 +2595,7 @@ function renderSettingsView() {
 
               <div class="btn-row">
                 <button id="btn-cloud-save-now" type="button" class="glass-btn glass-btn-primary">☁️ Sauvegarder maintenant</button>
-                <button id="btn-cloud-restore-now" type="button" class="glass-btn">⬇ Restaurer depuis le Drive</button>
+                <button id="btn-cloud-restore-now" type="button" class="glass-btn">⬇ Restaurer depuis ${escapeHtml(activeProv.name)}</button>
               </div>`
                 : `
               <div class="btn-row" style="padding-top:8px;border-top:1px solid var(--glass-border);">
@@ -2599,10 +2608,10 @@ function renderSettingsView() {
         </div>
 
         <div class="glass-card settings-subcard">
-          <strong style="font-size:13.5px;">Sauvegarde &amp; Restauration locale (.json)</strong>
+          <strong style="font-size:13.5px;">Sauvegarde &amp; Restauration manuelle</strong>
           <div class="btn-row">
-            <button id="btn-export-json" type="button" class="glass-btn">⬇ Exporter sauvegarde .json</button>
-            <button id="btn-import-json" type="button" class="glass-btn">⬆ Importer sauvegarde .json</button>
+            <button id="btn-export-json" type="button" class="glass-btn">⬇ Exporter une sauvegarde (.json)</button>
+            <button id="btn-import-json" type="button" class="glass-btn">⬆ Importer une sauvegarde (.json)</button>
           </div>
         </div>
       </section>
@@ -2631,10 +2640,10 @@ function renderSettingsView() {
             ${installQr ? `<div class="qr-box">${installQr}</div>` : ''}
             <div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:10px;">
               <div>
-                <strong style="font-size:14.5px;">Installer sur Android (QR Code)</strong>
+                <strong style="font-size:14.5px;">Installer sur Android (code QR)</strong>
                 <p class="settings-desc" style="margin-top:4px;">
                   1. Ouvrez l'appareil photo ou Google Lens sur votre téléphone Android.<br>
-                  2. Scannez ce QR code pour ouvrir Babel Echo dans Chrome.<br>
+                  2. Scannez ce code QR pour ouvrir Babel Echo dans Chrome.<br>
                   3. Appuyez sur le menu <strong>⋮ → Installer l'application</strong> (ou « Ajouter à l'écran d'accueil »).
                 </p>
               </div>
@@ -2654,7 +2663,7 @@ function renderSettingsView() {
         <div class="glass-card settings-subcard">
           <strong style="font-size:13.5px;">Installation sur Windows 10 / 11 (Edge / Chrome)</strong>
           <p class="settings-desc">
-            Cliquez sur l'icône d'installation dans la barre d'adresse (ou le bouton <em>Installer sur cet appareil</em> ci-dessus) pour lancer Babel Echo dans sa propre fenêtre Liquid Glass.
+            Cliquez sur l'icône d'installation dans la barre d'adresse (ou le bouton <em>Installer sur cet appareil</em> ci-dessus) pour ouvrir Babel Echo dans sa propre fenêtre.
           </p>
         </div>
       </section>
@@ -2678,7 +2687,7 @@ function renderSettingsView() {
         <div class="glass-card settings-subcard">
           <strong style="font-size:13.5px;">Biométrie (Windows Hello / Empreinte Android)</strong>
           <p class="settings-desc">
-            ${bioAvail ? 'Utilisez la biométrie de cet appareil pour verrouiller et déverrouiller rapidement Babel Echo.' : 'Biométrie WebAuthn indisponible dans ce contexte (HTTPS requis).'}
+            ${bioAvail ? 'Utilisez la biométrie de cet appareil pour verrouiller et déverrouiller rapidement Babel Echo.' : 'Biométrie indisponible dans ce navigateur (connexion sécurisée HTTPS requise).'}
           </p>
           <div class="btn-row">
             <button id="btn-setup-bio" type="button" class="glass-btn ${bioActive ? '' : 'glass-btn-primary'}" ${!bioAvail && !bioActive ? 'disabled' : ''}>
@@ -2688,9 +2697,9 @@ function renderSettingsView() {
         </div>
 
         <div class="glass-card settings-subcard">
-          <strong style="font-size:13.5px;">Code PIN de secours (SHA-256)</strong>
+          <strong style="font-size:13.5px;">Code PIN de secours</strong>
           <p class="settings-desc">
-            ${hasPin ? 'Un code PIN à 4 chiffres est enregistré localement sous forme d’empreinte salée SHA-256.' : 'Définissez un code PIN à 4 chiffres en complément ou alternative à la biométrie.'}
+            ${hasPin ? 'Un code PIN à 4 chiffres est enregistré de façon sécurisée (chiffrée) sur cet appareil.' : 'Définissez un code PIN à 4 chiffres en complément ou alternative à la biométrie.'}
           </p>
           <div class="btn-row">
             <button id="btn-setup-pin" type="button" class="glass-btn">
@@ -2720,13 +2729,13 @@ function renderSettingsView() {
         </div>
 
         <div class="glass-card settings-subcard" style="gap:0;">
-          <div class="info-row"><span class="info-key">Application</span><span class="info-val">${APP_CONFIG.appName} v${APP_CONFIG.appVersion} (${APP_CONFIG.buildTag})</span></div>
-          <div class="info-row"><span class="info-key">Mode d'exécution</span><span class="info-val">${isStandalone ? 'PWA installée (standalone)' : 'Navigateur web'}</span></div>
+          <div class="info-row"><span class="info-key">Application</span><span class="info-val">${APP_CONFIG.appName} v${APP_CONFIG.appVersion}</span></div>
+          <div class="info-row"><span class="info-key">Mode d'exécution</span><span class="info-val">${isStandalone ? 'Application installée' : 'Navigateur web'}</span></div>
           <div class="info-row"><span class="info-key">Plateforme</span><span class="info-val">${/Android/i.test(navigator.userAgent) ? 'Android' : /Windows/i.test(navigator.userAgent) ? 'Windows' : 'Autre'}</span></div>
           <div class="info-row"><span class="info-key">Compte Google</span><span class="info-val">${session.connected ? escapeHtml(session.email || 'Connecté') : 'Non connecté'}</span></div>
-          <div class="info-row"><span class="info-key">Contact Picker natif</span><span class="info-val">${isContactPickerSupported() ? 'Disponible ✓' : 'Import .vcf (PC)'}</span></div>
-          <div class="info-row"><span class="info-key">Biométrie WebAuthn</span><span class="info-val">${isWebAuthnSupported() ? 'Disponible ✓' : 'Indisponible'}</span></div>
-          <div class="info-row"><span class="info-key">Service Worker hors-ligne</span><span class="info-val">${'serviceWorker' in navigator ? 'Pris en charge ✓' : 'Non supporté'}</span></div>
+          <div class="info-row"><span class="info-key">Sélecteur de contacts Android</span><span class="info-val">${isContactPickerSupported() ? 'Disponible ✓' : 'Import .vcf (ordinateur)'}</span></div>
+          <div class="info-row"><span class="info-key">Déverrouillage biométrique</span><span class="info-val">${isWebAuthnSupported() ? 'Disponible ✓' : 'Indisponible'}</span></div>
+          <div class="info-row"><span class="info-key">Mode hors-ligne</span><span class="info-val">${'serviceWorker' in navigator ? 'Pris en charge ✓' : 'Non pris en charge'}</span></div>
         </div>
       </section>
     `;
@@ -2823,13 +2832,13 @@ function sleepMs(ms) {
 function openCloudTransferModal(mode) {
   const prov = getActiveCloudProvider();
   if (!prov || !prov.supportsAutoSave || !prov.isConnected()) {
-    showToast('Connectez d’abord un stockage cloud dans Stockage & Sauvegarde.');
+    showToast('Connectez d’abord un stockage en ligne dans Stockage & Sauvegarde.');
     return;
   }
 
   const isBackup = mode === 'backup';
   const providerName = prov.name;
-  const folderHint = prov.id === 'oneDrive' ? 'AppFolder OneDrive' : 'dossier privé appDataFolder';
+  const folderHint = prov.id === 'oneDrive' ? 'espace privé OneDrive' : 'espace privé Google Drive';
   const appContactsCount = (app.store.appContacts || []).length;
   const phoneContactsCount = (app.store.phoneContacts || []).length;
   const tplCount = (app.store.templates || []).length;
@@ -2864,13 +2873,13 @@ function openCloudTransferModal(mode) {
           icon: '⚙️',
           title: 'Paramètres partagés Windows ⇄ Android',
           detail: 'Source du calendrier, priorité des répertoires, apparence, teinte et période de référence',
-          activeTxt: 'Sérialisation…',
+          activeTxt: 'Préparation…',
           doneTxt: 'Préparés'
         },
         {
           icon: '☁️',
           title: `Envoi vers ${providerName}`,
-          detail: `Écriture sécurisée de babel-echo-sync.json dans votre ${folderHint}`,
+          detail: `Enregistrement sécurisé de votre sauvegarde dans votre ${folderHint}`,
           activeTxt: 'Envoi…',
           doneTxt: 'Enregistré'
         }
@@ -2879,7 +2888,7 @@ function openCloudTransferModal(mode) {
         {
           icon: '☁️',
           title: `Lecture depuis ${providerName}`,
-          detail: `Téléchargement de la dernière sauvegarde (babel-echo-sync.json) depuis votre ${folderHint}`,
+          detail: `Récupération de la dernière sauvegarde depuis votre ${folderHint}`,
           activeTxt: 'Lecture…',
           doneTxt: 'Téléchargée'
         },
@@ -2907,7 +2916,7 @@ function openCloudTransferModal(mode) {
         {
           icon: '⚙️',
           title: 'Application des paramètres partagés & enregistrement local',
-          detail: 'Mise à jour de vos préférences (calendrier, répertoires, apparence) dans IndexedDB',
+          detail: 'Mise à jour de vos préférences (calendrier, répertoires, apparence) sur cet appareil',
           activeTxt: 'Application…',
           doneTxt: 'Appliqués'
         }
@@ -2918,8 +2927,8 @@ function openCloudTransferModal(mode) {
     : `☁️ ${escapeHtml(providerName)}  →  💻 Appareil`;
 
   const scopeNote = isBackup
-    ? 'Sauvegarde vos données Babel Echo sur le Drive (sans toucher à Google Calendar ni Google Contacts).'
-    : 'Fusionne la sauvegarde cloud avec vos données locales en gardant les versions les plus récentes.';
+    ? `Sauvegarde vos données Babel Echo sur ${providerName} (sans toucher à votre calendrier ni à vos contacts Google).`
+    : 'Fusionne la sauvegarde en ligne avec vos données locales en gardant les versions les plus récentes.';
 
   openModal(
     `
@@ -3181,34 +3190,34 @@ function openSyncProgressModal({ interactive = false } = {}) {
   const steps = [
     {
       icon: '☁️',
-      title: needsAuth ? `Connexion Google & fusion cloud (${cloudName})` : `Récupération & fusion cloud (${cloudName})`,
+      title: needsAuth ? `Connexion Google & fusion en ligne (${cloudName})` : `Récupération & fusion en ligne (${cloudName})`,
       detail: needsAuth
-        ? `Authentification OAuth (${accountLabel}), puis lecture et fusion des modèles, contacts Babel Echo et paramètres`
+        ? `Connexion au compte (${accountLabel}), puis lecture et fusion des modèles, contacts Babel Echo et paramètres`
         : `Lecture et fusion des modèles SMS, contacts Babel Echo, tags d'adresse, statuts et paramètres partagés`
     },
     {
       icon: '📅',
-      title: 'Agendas & envoi des rendez-vous locaux',
+      title: 'Calendriers & envoi des rendez-vous locaux',
       detail: pendingLocalCount > 0
         ? `Vérification du calendrier « ${calName} » et envoi de ${pendingLocalCount} RDV local en attente`
-        : `Vérification de vos agendas Google et du calendrier actif « ${calName} »`
+        : `Vérification de vos calendriers Google et du calendrier actif « ${calName} »`
     },
     {
       icon: '📆',
-      title: 'Rendez-vous Google Calendar (15 prochains jours)',
+      title: 'Rendez-vous du calendrier Google (15 prochains jours)',
       detail: `Actualisation des prochains rendez-vous depuis le calendrier « ${calName} »`
     },
     {
       icon: '👥',
-      title: 'Répertoire Google Contacts',
+      title: 'Répertoire de contacts Google',
       detail: `Actualisation de vos contacts Google et normalisation des numéros (${app.settings.defaultCountryCode || '+33'})`
     },
     {
       icon: '💾',
       title: `Enregistrement final (${cloudName} & appareil)`,
       detail: cloudProv?.supportsAutoSave && app.settings.autoCloudSave !== false
-        ? `Envoi de l'état fusionné vers ${cloudName} et sauvegarde hors-ligne dans IndexedDB`
-        : 'Enregistrement de l’état synchronisé localement dans IndexedDB'
+        ? `Envoi de l'état fusionné vers ${cloudName} et sauvegarde hors-ligne sur cet appareil`
+        : 'Enregistrement de l’état synchronisé sur cet appareil'
     }
   ];
 
@@ -3224,7 +3233,7 @@ function openSyncProgressModal({ interactive = false } = {}) {
           <h3 class="modal-title" style="font-size:15px;">↻ Synchronisation complète</h3>
           <span class="cloud-dir-pill">${dirLabel}</span>
         </div>
-        <p class="cloud-modal-scope">Synchronise dans les deux sens : sauvegarde cloud, agendas &amp; rendez-vous Google Calendar, et Google Contacts.</p>
+        <p class="cloud-modal-scope">Synchronise dans les deux sens : sauvegarde en ligne, calendriers et rendez-vous Google, ainsi que vos contacts Google.</p>
       </div>
       <button id="m-sync-close-x" type="button" class="glass-btn glass-btn-sm" title="Fermer">✕</button>
     </div>
@@ -3446,14 +3455,14 @@ function openSmsCustomizeModal(eventKey) {
       qrWrap.innerHTML = `
         <div class="qr-box">${svg}</div>
         <div style="flex:1;min-width:170px;font-size:12px;color:var(--text-muted);">
-          <strong>QR Code SMS (depuis Windows)</strong><br>
-          Scannez avec votre téléphone Android pour ouvrir le SMS déjà pré-rempli, ou cliquez sur <em>Valider (Prêt)</em> pour le retrouver dans l'appli Android via Google Drive.
+          <strong>Code QR SMS (depuis Windows)</strong><br>
+          Scannez avec votre téléphone Android pour ouvrir le SMS déjà pré-rempli, ou cliquez sur <em>Valider (Prêt)</em> pour le retrouver dans l’application Android via votre stockage en ligne.
         </div>
       `;
     } catch {
       qrWrap.innerHTML = `
         <div style="font-size:12px;color:var(--text-muted);">
-          💡 Message > 140 octets (trop long pour un QR SMS). Cliquez sur <strong>Valider (Prêt)</strong> pour le synchroniser automatiquement vers votre Android, ou utilisez <strong>WhatsApp</strong> / <strong>Copier</strong>.
+          💡 Message trop long pour un code QR SMS. Cliquez sur <strong>Valider (Prêt)</strong> pour le synchroniser automatiquement vers votre Android, ou utilisez <strong>WhatsApp</strong> / <strong>Copier</strong>.
         </div>
       `;
     }
@@ -3652,7 +3661,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
               ? `Modifiez la date, l'horaire, la personne ou le lieu (${escapeHtml(existingEv.calendarName || 'Agenda')}).`
               : preContact
                 ? `Pré-rempli pour <strong>${escapeHtml(getContactDisplayName(preContact))}</strong> (${escapeHtml(preContact.phoneDisplay)})`
-                : "Créé dans l'agenda choisi et immédiatement visible dans Google Calendar."
+                : "Créé dans le calendrier choisi et synchronisé avec votre compte Google."
           }
         </p>
       </div>
@@ -4004,7 +4013,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
         closeModal();
         showToast(
           canWriteGoogle
-            ? `Rendez-vous mis à jour dans Google Calendar (« ${calObj.summary} ») ✓`
+            ? `Rendez-vous mis à jour dans le calendrier Google (« ${calObj.summary} ») ✓`
             : 'Rendez-vous mis à jour localement ✓'
         );
         renderApp();
@@ -4081,7 +4090,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
       closeModal();
       showToast(
         createdInGoogle
-          ? `Rendez-vous créé dans Google Calendar (« ${calObj.summary} ») ✓`
+          ? `Rendez-vous créé dans le calendrier Google (« ${calObj.summary} ») ✓`
           : app.settings.demoMode
             ? 'Rendez-vous créé (mode démo) ✓'
             : 'Rendez-vous enregistré localement (cliquez Synchro pour l\'envoyer vers Google)'
@@ -4103,7 +4112,7 @@ function openContactEditorModal(contactId = null, { linkToEventKey = null } = {}
     <div class="modal-header">
       <div>
         <h3 class="modal-title">${existing ? 'Modifier le contact' : 'Nouveau contact (Répertoire Babel Echo)'}</h3>
-        <p class="modal-sub">Stocké localement et synchronisé via Google Drive entre Windows et Android.</p>
+        <p class="modal-sub">Stocké localement et synchronisé entre Windows et Android via votre stockage en ligne.</p>
       </div>
       <button type="button" class="icon-btn" id="btn-modal-close">✕</button>
     </div>
@@ -4138,7 +4147,7 @@ function openContactEditorModal(contactId = null, { linkToEventKey = null } = {}
 
       <div class="form-grid-2">
         <label class="field-col">
-          <span>Email (optionnel)</span>
+          <span>E-mail (optionnel)</span>
           <input id="cnt-email" type="email" class="glass-input" value="${escapeHtml(existing?.email || '')}" />
         </label>
         <label class="field-col">
@@ -4232,7 +4241,7 @@ function openCsvImportModal(rawText, fileName = 'contacts.csv') {
     { key: 'fullName', label: 'Nom complet (si 1 colonne)' },
     { key: 'phone', label: 'Téléphone mobile' },
     { key: 'civilite', label: 'Civilité' },
-    { key: 'email', label: 'Email' },
+    { key: 'email', label: 'E-mail' },
     { key: 'note', label: 'Note' }
   ];
 
@@ -4261,7 +4270,7 @@ function openCsvImportModal(rawText, fileName = 'contacts.csv') {
       `
       <div class="modal-header">
         <div>
-          <h3 class="modal-title">📄 Importer un CSV dans le répertoire Babel Echo</h3>
+          <h3 class="modal-title">📄 Importer un fichier CSV dans le répertoire Babel Echo</h3>
           <p class="modal-sub">
             <strong>${escapeHtml(fileName)}</strong> · ${totalDataRows} ligne(s) de données · ${parsed.columnCount} colonne(s) détectée(s).
           </p>
@@ -4334,7 +4343,7 @@ function openCsvImportModal(rawText, fileName = 'contacts.csv') {
                 <tr>
                   <th>Contact</th>
                   <th>Téléphone</th>
-                  <th>Email</th>
+                  <th>E-mail</th>
                   <th>Note</th>
                 </tr>
               </thead>
@@ -5434,7 +5443,7 @@ function bindActiveViewEvents() {
       const det = $('#det-onedrive-config');
       if (det) det.open = true;
       $('#inp-onedrive-client-id')?.focus();
-      showToast('Renseignez le Client ID Microsoft Entra / Azure pour connecter OneDrive');
+      showToast('Renseignez l’identifiant d’application Microsoft pour connecter OneDrive');
       return;
     }
     const odProv = getStorageProvider('oneDrive');
@@ -5856,7 +5865,7 @@ function bindActiveViewEvents() {
       a.download = `babel-echo-backup-${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      showToast('Sauvegarde JSON exportée ✓');
+      showToast('Fichier de sauvegarde exporté ✓');
     };
   }
 
@@ -5988,7 +5997,7 @@ function bindGlobalEvents() {
         showToast('Sauvegarde restaurée ✓');
         renderApp();
       } catch {
-        showToast('Fichier JSON invalide');
+        showToast('Fichier de sauvegarde invalide');
       }
     };
     reader.readAsText(file);

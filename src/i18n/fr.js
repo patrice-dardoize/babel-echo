@@ -81,7 +81,7 @@ export const fr = {
   settingsDirectoriesTitle: 'Répertoires',
   settingsDirectoriesSub: 'Activez les répertoires souhaités et choisissez leur médaille de priorité (🥇 🥈 🥉) directement sur chaque badge.',
   settingsInstallTitle: "Installer l'application",
-  settingsInstallSub: "Installez Babel Echo en PWA sur Windows (Edge / Chrome) ou scannez ce QR code depuis votre téléphone Android.",
+  settingsInstallSub: "Installez Babel Echo comme application sur Windows (Edge / Chrome) ou scannez ce code QR depuis votre téléphone Android.",
   settingsGoogleTitle: 'Comptes & Synchronisation',
   settingsGoogleSub: 'Connectez un compte Google ou Microsoft OneDrive pour synchroniser vos agendas, contacts et paramètres entre Windows et Android.',
   settingsAppearanceTitle: 'Apparence',
@@ -124,10 +124,10 @@ export const fr = {
   },
   settingsMatchingTitle: 'Relances',
   settingsMatchingSub: 'Configurez votre signature, votre indicatif pays par défaut et vos tags d’adresse utilisables dans les SMS.',
-  settingsBackupTitle: 'Stockage local & Installation Android',
-  settingsBackupSub: 'Données stockées hors-ligne dans IndexedDB, exportables en .json et installables en PWA sur Windows & Android.',
+  settingsBackupTitle: 'Stockage & Sauvegarde',
+  settingsBackupSub: 'Choisissez où enregistrer automatiquement vos données (Google Drive, Microsoft OneDrive ou uniquement sur cet appareil) et gérez vos sauvegardes.',
   settingsSecurityTitle: 'Sécurité & Identité',
-  settingsSecuritySub: 'Protégez l’accès local à vos contacts et relances par biométrie (Windows Hello / Empreinte Android) et code PIN SHA-256.',
+  settingsSecuritySub: 'Protégez l’accès local à vos contacts et relances par biométrie (Windows Hello / Empreinte Android) et code PIN chiffré.',
   settingsAboutTitle: 'Version & Appareil',
-  settingsAboutSub: 'Informations techniques de cette installation Babel Echo et diagnostic rapide.'
+  settingsAboutSub: 'Informations sur votre installation Babel Echo et diagnostic rapide.'
 };

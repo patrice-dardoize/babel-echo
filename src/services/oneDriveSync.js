@@ -68,7 +68,7 @@ const MS_SCOPES = 'User.Read Files.ReadWrite.AppFolder';
 export async function connectOneDrive(clientId) {
   const cleanId = String(clientId || '').trim();
   if (!cleanId) {
-    throw new Error('Client ID Microsoft Entra / Azure requis pour OneDrive');
+    throw new Error('Identifiant d’application Microsoft manquant pour OneDrive');
   }
 
   const { verifier, challenge } = await generatePkcePair();

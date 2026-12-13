@@ -226,7 +226,7 @@ export async function ensureGoogleToken(
     return { token: accessToken, email: cachedEmail, refreshed: false };
   }
 
-  if (!effectiveClientId) throw new Error('Client ID OAuth Google requis');
+  if (!effectiveClientId) throw new Error('Identifiant d’application Google manquant');
 
   if (tokenRefreshPromise) return await tokenRefreshPromise;
 

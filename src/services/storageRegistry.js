@@ -37,7 +37,7 @@ registerStorageProvider({
   icon: '🟢',
   badge: 'Recommandé',
   description:
-    'Enregistrement automatique dans le dossier applicatif privé (appDataFolder) de votre Google Drive. Synchronisé entre Windows et Android.',
+    'Enregistrement automatique dans un espace privé dédié de votre Google Drive (Windows ⇄ Android).',
   supportsAutoSave: true,
   isConnected: () => getGoogleSession().connected,
   getEmail: () => getGoogleSession().email || getGoogleSession().knownEmail || '',
@@ -58,7 +58,7 @@ registerStorageProvider({
   icon: '🔵',
   badge: 'Microsoft 365 / Perso',
   description:
-    'Enregistrement automatique dans votre dossier applicatif OneDrive (babel-echo-data.json) via OAuth 2.0 PKCE.',
+    'Enregistrement automatique dans un espace privé dédié de votre compte Microsoft OneDrive (Windows ⇄ Android).',
   supportsAutoSave: true,
   needsClientIdField: 'oneDriveClientId',
   isConnected: () => getOneDriveSession().connected,
@@ -72,11 +72,11 @@ registerStorageProvider({
 
 registerStorageProvider({
   id: 'localOnly',
-  name: 'Local uniquement (Navigateur)',
+  name: 'Local uniquement (cet appareil)',
   icon: '💻',
   badge: 'Hors-ligne',
   description:
-    'Données conservées uniquement sur cet appareil (IndexedDB), sans enregistrement cloud automatique. Export manuel .json disponible.',
+    'Données conservées uniquement sur cet appareil, sans sauvegarde en ligne automatique. Export manuel disponible.',
   supportsAutoSave: false,
   isConnected: () => true,
   getEmail: () => '',

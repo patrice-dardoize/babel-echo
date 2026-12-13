@@ -19,14 +19,14 @@ async function parseGoogleCalendarError(res, fallbackPrefix) {
       reason === 'accessNotConfigured' ||
       /has not been used in project|is disabled/i.test(detail)
     ) {
-      return "API Google Calendar désactivée dans votre projet Google Cloud : activez « Google Calendar API » dans Google Cloud Console → API et services → Bibliothèque.";
+      return "Accès au calendrier Google non activé dans la configuration de l’application.";
     }
     if (
       reason === 'insufficientPermissions' ||
       /insufficient|scope/i.test(detail)
     ) {
       clearCachedGoogleToken();
-      return "Autorisation Google Calendar non accordée : reconnectez Google en cochant l'accès à Google Calendar (et vérifiez que le scope calendar est autorisé dans votre écran de consentement Google Cloud).";
+      return "Autorisation d’accès au calendrier Google non accordée : reconnectez votre compte Google en acceptant l’accès au calendrier.";
     }
   }
 
