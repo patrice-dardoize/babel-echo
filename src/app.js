@@ -3121,24 +3121,118 @@ function enhanceClearableInputs(root = document) {
   });
 }
 
+/* -------------------- Browser / Device Back Navigation History -------------------- */
+
+const navHistory = {
+  initialized: false,
+  lastRouteKey: null,
+  modalPushed: false,
+  mobNavPushed: false,
+  applyingPopState: false,
+  ignoreNextPopCount: 0
+};
+
+function getCurrentRouteKey() {
+  return app.nav === 'settings' ? `settings:${app.settingsTab || 'google'}` : app.nav || 'relances';
+}
+
+function buildRouteHistoryState(type = 'route') {
+  return {
+    babelEcho: true,
+    type,
+    nav: app.nav || 'relances',
+    settingsTab: app.settingsTab || 'google'
+  };
+}
+
+function syncBrowserHistory() {
+  if (navHistory.applyingPopState || typeof window === 'undefined' || !window.history) return;
+
+  const routeKey = getCurrentRouteKey();
+  const isMobMenuOpen = isMobileViewport() && app.openDropdown === 'mobnav';
+
+  if (!navHistory.initialized) {
+    navHistory.initialized = true;
+    navHistory.lastRouteKey = routeKey;
+    try {
+      window.history.replaceState(buildRouteHistoryState('route'), '');
+    } catch {}
+    return;
+  }
+
+  if (routeKey !== navHistory.lastRouteKey) {
+    navHistory.lastRouteKey = routeKey;
+    try {
+      if (navHistory.mobNavPushed && !isMobMenuOpen) {
+        navHistory.mobNavPushed = false;
+        window.history.replaceState(buildRouteHistoryState('route'), '');
+      } else {
+        window.history.pushState(buildRouteHistoryState('route'), '');
+      }
+    } catch {}
+    return;
+  }
+
+  if (isMobMenuOpen && !navHistory.mobNavPushed) {
+    navHistory.mobNavPushed = true;
+    try {
+      window.history.pushState(buildRouteHistoryState('mobnav'), '');
+    } catch {
+      navHistory.mobNavPushed = false;
+    }
+    return;
+  }
+
+  if (!isMobMenuOpen && navHistory.mobNavPushed) {
+    navHistory.mobNavPushed = false;
+    navHistory.ignoreNextPopCount += 1;
+    try {
+      window.history.back();
+    } catch {
+      navHistory.ignoreNextPopCount = Math.max(0, navHistory.ignoreNextPopCount - 1);
+    }
+  }
+}
+
 /* -------------------- Modals -------------------- */
 
 function openModal(html, { wide = false, cloud = false } = {}) {
+  const backdrop = $('#modal-backdrop');
+  const wasHidden = backdrop.classList.contains('hidden');
   const card = $('#modal-card');
   card.classList.toggle('modal-card-wide', Boolean(wide));
   card.classList.toggle('modal-card-cloud', Boolean(cloud));
   card.innerHTML = html;
-  $('#modal-backdrop').classList.remove('hidden');
+  backdrop.classList.remove('hidden');
   enhanceClearableInputs(card);
+  if (wasHidden && !navHistory.modalPushed && !navHistory.applyingPopState && window.history) {
+    navHistory.modalPushed = true;
+    try {
+      window.history.pushState(buildRouteHistoryState('modal'), '');
+    } catch {
+      navHistory.modalPushed = false;
+    }
+  }
 }
 
-function closeModal() {
+function closeModal({ fromPopState = false } = {}) {
   if (app.modalLocked) return;
   closeAddressAutocomplete();
   $('#modal-backdrop').classList.add('hidden');
   const card = $('#modal-card');
   card.classList.remove('modal-card-wide', 'modal-card-cloud');
   card.innerHTML = '';
+  if (navHistory.modalPushed) {
+    navHistory.modalPushed = false;
+    if (!fromPopState && window.history) {
+      navHistory.ignoreNextPopCount += 1;
+      try {
+        window.history.back();
+      } catch {
+        navHistory.ignoreNextPopCount = Math.max(0, navHistory.ignoreNextPopCount - 1);
+      }
+    }
+  }
 }
 
 function sleepMs(ms) {
@@ -6688,6 +6782,7 @@ function bindActiveViewEvents() {
 function renderApp() {
   closeAddressAutocomplete();
   closeTagMentionMenu();
+  syncBrowserHistory();
   renderShellChrome();
   const container = $('#view-content');
   if (app.nav === 'relances') container.innerHTML = renderRelancesView();
@@ -6759,6 +6854,65 @@ function bindGlobalEvents() {
   $('#modal-backdrop').onclick = (e) => {
     if (e.target.id === 'modal-backdrop') closeModal();
   };
+  window.addEventListener('popstate', (e) => {
+    if (navHistory.ignoreNextPopCount > 0) {
+      navHistory.ignoreNextPopCount -= 1;
+      return;
+    }
+
+    const backdrop = $('#modal-backdrop');
+    const isModalOpen = backdrop && !backdrop.classList.contains('hidden');
+    if (isModalOpen) {
+      if (app.modalLocked) {
+        navHistory.modalPushed = true;
+        try {
+          window.history.pushState(buildRouteHistoryState('modal'), '');
+        } catch {}
+        return;
+      }
+      navHistory.applyingPopState = true;
+      closeModal({ fromPopState: true });
+      navHistory.applyingPopState = false;
+      return;
+    }
+
+    const st = e.state;
+    if (app.openDropdown === 'mobnav' && st?.type !== 'mobnav') {
+      navHistory.mobNavPushed = false;
+      navHistory.applyingPopState = true;
+      app.openDropdown = null;
+      renderApp();
+      navHistory.applyingPopState = false;
+      return;
+    }
+
+    if (st && st.babelEcho) {
+      navHistory.applyingPopState = true;
+      navHistory.mobNavPushed = st.type === 'mobnav';
+      app.openDropdown = st.type === 'mobnav' && isMobileViewport() ? 'mobnav' : null;
+      const prevRouteKey = getCurrentRouteKey();
+      if (st.nav) app.nav = st.nav;
+      if (st.settingsTab) app.settingsTab = st.settingsTab;
+      const nextRouteKey = getCurrentRouteKey();
+      navHistory.lastRouteKey = nextRouteKey;
+      renderApp();
+      if (nextRouteKey !== prevRouteKey) {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      }
+      navHistory.applyingPopState = false;
+      return;
+    }
+
+    if (app.nav !== 'relances') {
+      navHistory.applyingPopState = true;
+      app.openDropdown = null;
+      app.nav = 'relances';
+      navHistory.lastRouteKey = getCurrentRouteKey();
+      renderApp();
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      navHistory.applyingPopState = false;
+    }
+  });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (document.querySelector('.addr-suggest-menu')) {
