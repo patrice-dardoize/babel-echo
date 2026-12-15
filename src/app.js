@@ -1185,6 +1185,7 @@ function renderShellChrome() {
       curLabel = curItem.label;
     }
 
+    mobWrap.classList.toggle('hidden', isMobMenuOpen);
     mobWrap.innerHTML = `
       <div class="glass-panel mob-screen-header">
         <span class="nav-icon">${curIcon}</span>
@@ -1193,6 +1194,9 @@ function renderShellChrome() {
     `;
   }
 
+  if (demoBanner && isMobMenuOpen) {
+    demoBanner.classList.add('hidden');
+  }
   if (appBody) {
     appBody.classList.toggle('hidden', isMobMenuOpen);
   }
