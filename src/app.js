@@ -1188,8 +1188,17 @@ function renderShellChrome() {
     mobWrap.classList.toggle('hidden', isMobMenuOpen);
     mobWrap.innerHTML = `
       <div class="glass-panel mob-screen-header">
-        <span class="nav-icon">${curIcon}</span>
-        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(curLabel)}</span>
+        <div style="display:flex;align-items:center;gap:10px;min-width:0;flex-shrink:0;">
+          <span class="nav-icon">${curIcon}</span>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(curLabel)}</span>
+        </div>
+        ${
+          isMobileViewport() && app.nav === 'contacts'
+            ? `<div class="mob-header-search">
+                <input id="inp-contact-search" type="search" class="glass-input mob-header-search-input" value="${escapeHtml(app.contactSearch)}" placeholder="Rechercher…" />
+              </div>`
+            : ''
+        }
       </div>
     `;
   }
@@ -1879,7 +1888,11 @@ function renderContactsView() {
         <span style="width:1px;height:18px;background:var(--glass-border);margin:0 2px;display:inline-block;" aria-hidden="true"></span>
         <button type="button" class="glass-btn glass-btn-sm ${app.contactOnlyActive ? 'glass-btn-active' : ''}" data-toggle-contact-active aria-pressed="${app.contactOnlyActive ? 'true' : 'false'}" title="Contacts ayant eu au moins 1 RDV sur les ${activeMonths} derniers mois (configurable dans Paramètres → Répertoires)">⚡ Actifs (${recentlyActiveCount})</button>
       </div>
-      <input id="inp-contact-search" type="search" class="glass-input search-input" value="${escapeHtml(app.contactSearch)}" placeholder="Rechercher nom, numéro…" />
+      ${
+        isMobileViewport()
+          ? ''
+          : `<input id="inp-contact-search" type="search" class="glass-input search-input" value="${escapeHtml(app.contactSearch)}" placeholder="Rechercher nom, numéro…" />`
+      }
     </div>
 
     <div class="contacts-grid-${app.settings.viewMode || 'cards'} has-fab-space">
@@ -6797,6 +6810,7 @@ function renderApp() {
 
   bindActiveViewEvents();
   enhanceClearableInputs($('#view-content'));
+  enhanceClearableInputs($('#mobile-nav-wrap'));
 }
 
 /* -------------------- Global Event Wiring & Bootstrap -------------------- */

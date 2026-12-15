@@ -2990,15 +2990,43 @@ a { color: inherit; text-decoration: none; }
   .mobile-nav-wrap { display: block; width: 100%; }
   .mob-screen-header {
     width: 100%;
+    height: 46px;
+    min-height: 46px;
+    max-height: 46px;
+    box-sizing: border-box;
     border-radius: 0;
     border-top: 0;
     border-left: 0;
     border-right: 0;
     border-bottom: 1px solid rgba(255, 255, 255, 0.16);
-    padding: 8px 14px;
+    padding: 0 12px 0 14px;
+    justify-content: space-between;
     font-size: 13.5px;
     background: rgba(15, 23, 42, 0.44);
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+  }
+  .mob-header-search {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 225px;
+    height: 30px;
+    display: flex;
+    align-items: center;
+  }
+  .mob-header-search .clearable-input-wrap {
+    width: 100%;
+    height: 30px;
+    display: flex;
+    align-items: center;
+  }
+  .mob-header-search-input {
+    width: 100%;
+    height: 30px;
+    padding: 3px 26px 3px 10px !important;
+    font-size: 12px !important;
+    line-height: 1.2;
+    border-radius: 9px !important;
+    font-weight: 400;
   }
   :root[data-theme="light"] .mob-screen-header {
     background: rgba(255, 255, 255, 0.84);
