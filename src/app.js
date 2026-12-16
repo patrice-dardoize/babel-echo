@@ -158,6 +158,7 @@ const app = {
   contactGoogleGroupFilter: 'all', // all | Google contactGroup resourceName
   contactOnlyActive: false,
   contactSearch: '',
+  mobContactSearchOpen: false,
   activeTemplateId: null,
   syncing: false,
   lastSyncAt: null,
@@ -1186,19 +1187,170 @@ function renderShellChrome() {
     }
 
     mobWrap.classList.toggle('hidden', isMobMenuOpen);
-    mobWrap.innerHTML = `
-      <div class="glass-panel mob-screen-header">
-        <div style="display:flex;align-items:center;gap:10px;min-width:0;flex-shrink:0;">
+    const isContactsMobile = isMobileViewport() && app.nav === 'contacts';
+    let mobileHeaderInnerHtml = `
+      <div style="display:flex;align-items:center;gap:10px;min-width:0;flex-shrink:0;">
+        <span class="nav-icon">${curIcon}</span>
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(curLabel)}</span>
+      </div>
+    `;
+
+    if (isContactsMobile && app.mobContactSearchOpen) {
+      mobileHeaderInnerHtml = `
+        <div class="mob-header-search">
+          <input id="inp-contact-search" type="search" data-no-clear="1" class="glass-input mob-header-search-input" value="${escapeHtml(app.contactSearch)}" placeholder="Rechercher nom, numéro…" />
+          <button type="button" data-close-mob-search class="mob-header-search-close" aria-label="Fermer la recherche" title="Fermer la recherche">✕</button>
+        </div>
+      `;
+    } else if (isContactsMobile) {
+      const ctx = getContactsFilterContext();
+      const medals = ['🥇', '🥈', '🥉'];
+      const hasFilterActive =
+        app.contactSourceFilter !== 'all' || app.contactGoogleGroupFilter !== 'all' || app.contactOnlyActive;
+      const hasSearchActive = Boolean(app.contactSearch.trim());
+      const isFilterDdOpen = app.openDropdown === 'mobContactsFilter';
+
+      const filterSummaryParts = [];
+      if (app.contactSourceFilter !== 'all') {
+        const def = DIRECTORY_DEFS.find((d) => d.id === app.contactSourceFilter);
+        const dirLabel = def ? t(def.nameKey) : app.contactSourceFilter;
+        if (app.contactSourceFilter === 'google' && ctx.activeGoogleGroup) {
+          filterSummaryParts.push(`${dirLabel} · ${ctx.activeGoogleGroup.name}`);
+        } else {
+          filterSummaryParts.push(dirLabel);
+        }
+      }
+      if (app.contactOnlyActive) {
+        filterSummaryParts.push(filterSummaryParts.length ? '⚡' : '⚡ Actifs');
+      }
+      const filterTitle = filterSummaryParts.length
+        ? `Filtres actifs : ${filterSummaryParts.join(' · ')}`
+        : 'Filtrer les contacts';
+
+      mobileHeaderInnerHtml = `
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;flex-shrink:0;">
           <span class="nav-icon">${curIcon}</span>
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(curLabel)}</span>
         </div>
-        ${
-          isMobileViewport() && app.nav === 'contacts'
-            ? `<div class="mob-header-search">
-                <input id="inp-contact-search" type="search" class="glass-input mob-header-search-input" value="${escapeHtml(app.contactSearch)}" placeholder="Rechercher…" />
-              </div>`
-            : ''
-        }
+        <div class="mob-header-actions">
+          <div class="glass-dd">
+            <button
+              type="button"
+              data-dd-toggle="mobContactsFilter"
+              class="glass-btn mob-hdr-btn mob-hdr-icon-btn ${hasFilterActive ? 'glass-btn-active' : ''}"
+              aria-label="Filtrer les contacts"
+              aria-expanded="${isFilterDdOpen ? 'true' : 'false'}"
+              title="${escapeHtml(filterTitle)}"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+            </button>
+            ${
+              isFilterDdOpen
+                ? `<div class="glass-dd-menu mob-contacts-dd-menu" style="left:auto;right:0;min-width:258px;max-width:min(340px,92vw);">
+                    <div class="mob-dd-section-lbl">Répertoires</div>
+                    <button type="button" data-cfilter="all" class="glass-dd-item mob-dd-row ${app.contactSourceFilter === 'all' && app.contactGoogleGroupFilter === 'all' ? 'active' : ''}">
+                      <span class="mob-dd-main">
+                        <span class="mob-dd-ico" aria-hidden="true">👥</span>
+                        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(t('sourceAll'))}</span>
+                      </span>
+                      <span class="mob-dd-meta">
+                        <span class="mob-dd-count">${ctx.counts.all}</span>
+                        <span class="mob-dd-check">${app.contactSourceFilter === 'all' && app.contactGoogleGroupFilter === 'all' ? '✓' : ''}</span>
+                      </span>
+                    </button>
+                    ${ctx.activeOrder
+                      .map((id, idx) => {
+                        const def = DIRECTORY_DEFS.find((d) => d.id === id);
+                        const medal = medals[idx] || '';
+                        const isActiveRow =
+                          id === 'google'
+                            ? app.contactSourceFilter === 'google' && app.contactGoogleGroupFilter === 'all'
+                            : app.contactSourceFilter === id;
+                        return `
+                          <button type="button" data-cfilter="${id}" class="glass-dd-item mob-dd-row ${isActiveRow ? 'active' : ''}" title="Priorité n°${idx + 1}">
+                            <span class="mob-dd-main">
+                              <span class="mob-dd-ico" aria-hidden="true">${def.icon}</span>
+                              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(t(def.nameKey))}</span>
+                            </span>
+                            <span class="mob-dd-meta">
+                              ${medal ? `<span class="mob-dd-medal" aria-hidden="true">${medal}</span>` : ''}
+                              <span class="mob-dd-count">${ctx.counts[id]}</span>
+                              <span class="mob-dd-check">${isActiveRow ? '✓' : ''}</span>
+                            </span>
+                          </button>
+                        `;
+                      })
+                      .join('')}
+                    ${
+                      ctx.enabledDirs.google && ctx.googleGroups.length > 0
+                        ? `<div class="mob-dd-divider"></div>
+                           <div class="mob-dd-section-lbl">Groupes Google</div>
+                           ${ctx.googleGroups
+                             .map((g) => {
+                               const isGrpActive =
+                                 app.contactSourceFilter === 'google' && app.contactGoogleGroupFilter === g.id;
+                               return `
+                                 <button type="button" data-dd-pick="googleGroup" data-dd-val="${escapeHtml(g.id)}" class="glass-dd-item mob-dd-row ${isGrpActive ? 'active' : ''}">
+                                   <span class="mob-dd-main">
+                                     <span class="mob-dd-ico" aria-hidden="true">🏷</span>
+                                     <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(g.name)}</span>
+                                   </span>
+                                   <span class="mob-dd-meta">
+                                     <span class="mob-dd-count">${g.matchedCount}</span>
+                                     <span class="mob-dd-check">${isGrpActive ? '✓' : ''}</span>
+                                   </span>
+                                 </button>
+                               `;
+                             })
+                             .join('')}`
+                        : ''
+                    }
+                    <div class="mob-dd-divider"></div>
+                    <div class="mob-dd-section-lbl">Activité</div>
+                    <button type="button" data-toggle-contact-active data-keep-dd="1" aria-pressed="${app.contactOnlyActive ? 'true' : 'false'}" class="glass-dd-item mob-dd-row ${app.contactOnlyActive ? 'active' : ''}">
+                      <span class="mob-dd-main">
+                        <span class="mob-dd-ico" aria-hidden="true">⚡</span>
+                        <span style="min-width:0;">
+                          <span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Contacts actifs</span>
+                          <span style="display:block;font-size:10.5px;opacity:0.75;font-weight:400;">≥ 1 RDV sur ${ctx.activeMonths} mois</span>
+                        </span>
+                      </span>
+                      <span class="mob-dd-meta">
+                        <span class="mob-dd-count">${ctx.recentlyActiveCount}</span>
+                        <span class="mob-dd-check">${app.contactOnlyActive ? '✓' : ''}</span>
+                      </span>
+                    </button>
+                    ${
+                      hasFilterActive
+                        ? `<div class="mob-dd-divider"></div>
+                           <button type="button" data-reset-contact-filters class="glass-dd-item mob-dd-row">
+                             <span class="mob-dd-main">
+                               <span class="mob-dd-ico" aria-hidden="true">↺</span>
+                               <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Réinitialiser les filtres</span>
+                             </span>
+                           </button>`
+                        : ''
+                    }
+                  </div>`
+                : ''
+            }
+          </div>
+          <button
+            type="button"
+            data-open-mob-search
+            class="glass-btn mob-hdr-btn mob-hdr-icon-btn ${hasSearchActive ? 'glass-btn-active' : ''}"
+            aria-label="Rechercher un contact"
+            title="${hasSearchActive ? `Recherche active : « ${escapeHtml(app.contactSearch.trim())} »` : 'Rechercher un contact'}"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          </button>
+        </div>
+      `;
+    }
+
+    mobWrap.innerHTML = `
+      <div class="glass-panel mob-screen-header">
+        ${mobileHeaderInnerHtml}
       </div>
     `;
   }
@@ -1294,6 +1446,7 @@ function renderShellChrome() {
   $$('[data-nav]').forEach((btn) => {
     btn.onclick = (e) => {
       e.stopPropagation();
+      if (btn.dataset.nav !== 'contacts') app.mobContactSearchOpen = false;
       app.nav = btn.dataset.nav;
       app.openDropdown = null;
       renderApp();
@@ -1303,6 +1456,7 @@ function renderShellChrome() {
   $$('[data-stab]').forEach((btn) => {
     btn.onclick = (e) => {
       e.stopPropagation();
+      app.mobContactSearchOpen = false;
       app.nav = 'settings';
       app.settingsTab = btn.dataset.stab;
       app.openDropdown = null;
@@ -1817,7 +1971,7 @@ function formatContactRdvMeta(stat, compact = false) {
   return `<span class="contact-rdv-meta-row">${pills.join('')}</span>`;
 }
 
-function renderContactsView() {
+function getContactsFilterContext() {
   const enabledDirs = getEnabledDirectories();
   const activeOrder = getActiveDirectoryOrder();
   if (app.contactSourceFilter !== 'all' && !enabledDirs[app.contactSourceFilter]) {
@@ -1870,6 +2024,33 @@ function renderContactsView() {
     app: all.filter((c) => c.source === 'app').length
   };
 
+  return {
+    enabledDirs,
+    activeOrder,
+    rdvStatsByContact,
+    activeMonths,
+    all,
+    googleGroups,
+    groupNameMap,
+    activeGoogleGroup,
+    recentlyActiveCount,
+    counts
+  };
+}
+
+function renderContactsView() {
+  const {
+    activeOrder,
+    rdvStatsByContact,
+    activeMonths,
+    all,
+    googleGroups,
+    groupNameMap,
+    activeGoogleGroup,
+    recentlyActiveCount,
+    counts
+  } = getContactsFilterContext();
+
   const q = normalizeText(app.contactSearch);
   const filtered = all.filter((c) => {
     if (app.contactSourceFilter !== 'all' && c.source !== app.contactSourceFilter) return false;
@@ -1894,7 +2075,9 @@ function renderContactsView() {
     return names.map((n) => `<span class="contact-group-pill">🏷 ${escapeHtml(n)}</span>`).join('');
   };
 
-  return `
+  const desktopToolbarHtml = isMobileViewport()
+    ? ''
+    : `
     <div class="glass-panel toolbar ${app.openDropdown === 'googleGroup' ? 'has-open-dd' : ''}" style="position:relative;${app.openDropdown === 'googleGroup' ? 'z-index:40;' : ''}">
       <div class="toolbar-group">
         <button type="button" class="glass-btn glass-btn-sm ${app.contactSourceFilter === 'all' && app.contactGoogleGroupFilter === 'all' ? 'glass-btn-active' : ''}" data-cfilter="all">${t('sourceAll')} (${counts.all})</button>
@@ -1946,12 +2129,12 @@ function renderContactsView() {
         <span style="width:1px;height:18px;background:var(--glass-border);margin:0 2px;display:inline-block;" aria-hidden="true"></span>
         <button type="button" class="glass-btn glass-btn-sm ${app.contactOnlyActive ? 'glass-btn-active' : ''}" data-toggle-contact-active aria-pressed="${app.contactOnlyActive ? 'true' : 'false'}" title="Contacts ayant eu au moins 1 RDV sur les ${activeMonths} derniers mois (configurable dans Paramètres → Répertoires)">⚡ Actifs (${recentlyActiveCount})</button>
       </div>
-      ${
-        isMobileViewport()
-          ? ''
-          : `<input id="inp-contact-search" type="search" class="glass-input search-input" value="${escapeHtml(app.contactSearch)}" placeholder="Rechercher nom, numéro…" />`
-      }
+      <input id="inp-contact-search" type="search" class="glass-input search-input" value="${escapeHtml(app.contactSearch)}" placeholder="Rechercher nom, numéro…" />
     </div>
+  `;
+
+  return `
+    ${desktopToolbarHtml}
 
     <div class="contacts-grid-${app.settings.viewMode || 'cards'} has-fab-space">
       ${
@@ -3144,7 +3327,7 @@ function enhanceClearableInputs(root = document) {
   const inputs = root.querySelectorAll('input.glass-input');
   inputs.forEach((inp) => {
     const type = (inp.getAttribute('type') || 'text').toLowerCase();
-    if (!CLEARABLE_INPUT_TYPES.has(type) || inp.disabled || inp.readOnly) return;
+    if (!CLEARABLE_INPUT_TYPES.has(type) || inp.disabled || inp.readOnly || inp.dataset.noClear === '1') return;
     if (inp.parentElement?.classList.contains('clearable-input-wrap')) {
       inp.parentElement.classList.toggle('has-value', inp.value.length > 0);
       return;
@@ -5633,7 +5816,8 @@ function bindActiveViewEvents() {
 
   // Contacts View
   $$('[data-cfilter]').forEach((btn) => {
-    btn.onclick = () => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
       app.contactSourceFilter = btn.dataset.cfilter;
       app.contactGoogleGroupFilter = 'all';
       app.openDropdown = null;
@@ -5641,8 +5825,40 @@ function bindActiveViewEvents() {
     };
   });
   $$('[data-toggle-contact-active]').forEach((btn) => {
-    btn.onclick = () => {
+    btn.onclick = (e) => {
+      if (btn.dataset.keepDd === '1') e.stopPropagation();
       app.contactOnlyActive = !app.contactOnlyActive;
+      renderApp();
+    };
+  });
+  $$('[data-reset-contact-filters]').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      app.contactSourceFilter = 'all';
+      app.contactGoogleGroupFilter = 'all';
+      app.contactOnlyActive = false;
+      app.openDropdown = null;
+      renderApp();
+    };
+  });
+  $$('[data-open-mob-search]').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      app.openDropdown = null;
+      app.mobContactSearchOpen = true;
+      renderApp();
+      const ref = $('#inp-contact-search');
+      if (ref) {
+        ref.focus();
+        ref.setSelectionRange(ref.value.length, ref.value.length);
+      }
+    };
+  });
+  $$('[data-close-mob-search]').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      app.contactSearch = '';
+      app.mobContactSearchOpen = false;
       renderApp();
     };
   });
@@ -6210,6 +6426,7 @@ function bindActiveViewEvents() {
   // Settings View (Dedicated screens + Babel Flickr Appearance & Language)
   $$('[data-stab-inline]').forEach((btn) => {
     btn.onclick = () => {
+      app.mobContactSearchOpen = false;
       app.nav = 'settings';
       app.settingsTab = btn.dataset.stabInline;
       app.openDropdown = null;
@@ -6930,6 +7147,7 @@ function bindGlobalEvents() {
   const toggleSidebarCollapse = async (e) => {
     if (isMobileViewport()) {
       if (e) e.stopPropagation();
+      app.mobContactSearchOpen = false;
       app.openDropdown = app.openDropdown === 'mobnav' ? null : 'mobnav';
       renderApp();
       return;
@@ -6960,6 +7178,12 @@ function bindGlobalEvents() {
     const nowMob = isMobileViewport();
     if (nowMob !== wasMob) {
       wasMob = nowMob;
+      if (!nowMob) {
+        app.mobContactSearchOpen = false;
+        if (app.openDropdown === 'mobnav' || app.openDropdown === 'mobContactsFilter') {
+          app.openDropdown = null;
+        }
+      }
       renderApp();
     }
   });
@@ -7021,6 +7245,7 @@ function bindGlobalEvents() {
       app.openDropdown = st.type === 'mobnav' && isMobileViewport() ? 'mobnav' : null;
       const prevRouteKey = getCurrentRouteKey();
       if (st.nav) app.nav = st.nav;
+      if (app.nav !== 'contacts') app.mobContactSearchOpen = false;
       if (st.settingsTab) app.settingsTab = st.settingsTab;
       const nextRouteKey = getCurrentRouteKey();
       navHistory.lastRouteKey = nextRouteKey;
@@ -7058,6 +7283,13 @@ function bindGlobalEvents() {
     if (app.openDropdown) {
       e.preventDefault();
       app.openDropdown = null;
+      renderApp();
+      return;
+    }
+    if (app.mobContactSearchOpen) {
+      e.preventDefault();
+      app.contactSearch = '';
+      app.mobContactSearchOpen = false;
       renderApp();
     }
   });
