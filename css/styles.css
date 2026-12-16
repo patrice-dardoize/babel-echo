@@ -1325,6 +1325,106 @@ a { color: inherit; text-decoration: none; }
   justify-content: space-between;
   gap: 8px;
 }
+.agenda-card.has-open-dd,
+.agenda-event-row.has-open-dd,
+.agenda-compact-row.has-open-dd,
+.agenda-day-group:has(.has-open-dd) {
+  position: relative;
+  z-index: 40;
+}
+.pay-dd-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 9999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+.pay-dd-btn.is-pending {
+  background: linear-gradient(rgba(245, 158, 11, 0.24), rgba(245, 158, 11, 0.24)), rgba(15, 23, 42, 0.68);
+  border: 1px solid rgba(251, 191, 36, 0.68);
+  color: #fef3c7;
+}
+.pay-dd-btn.is-paid {
+  background: linear-gradient(rgba(16, 185, 129, 0.24), rgba(16, 185, 129, 0.24)), rgba(15, 23, 42, 0.68);
+  border: 1px solid rgba(52, 211, 153, 0.68);
+  color: #ecfdf5;
+}
+.pay-dd-btn:hover {
+  filter: brightness(1.1);
+  border-color: var(--accent-border);
+}
+:root[data-theme="light"] .pay-dd-btn.is-pending {
+  background: linear-gradient(rgba(245, 158, 11, 0.16), rgba(245, 158, 11, 0.16)), rgba(255, 255, 255, 0.94);
+  border-color: rgba(217, 119, 6, 0.55);
+  color: #92400e;
+}
+:root[data-theme="light"] .pay-dd-btn.is-paid {
+  background: linear-gradient(rgba(16, 185, 129, 0.16), rgba(16, 185, 129, 0.16)), rgba(255, 255, 255, 0.94);
+  border-color: rgba(5, 150, 105, 0.55);
+  color: #065f46;
+}
+:root[data-theme="light"] .pay-dd-btn:hover {
+  border-color: var(--accent-border-light);
+}
+.pay-opt-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.pay-opt-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.14s ease;
+  text-align: left;
+}
+.pay-opt-btn:hover {
+  background: var(--glass-bg-hover);
+  border-color: var(--accent-border);
+}
+.pay-opt-btn.is-selected.is-pending {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: rgba(251, 191, 36, 0.72);
+  color: #fef3c7;
+  font-weight: 600;
+}
+.pay-opt-btn.is-selected.is-paid {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(52, 211, 153, 0.72);
+  color: #ecfdf5;
+  font-weight: 600;
+}
+:root[data-theme="light"] .pay-opt-btn {
+  background: rgba(255, 255, 255, 0.84);
+  border-color: rgba(15, 23, 42, 0.15);
+}
+:root[data-theme="light"] .pay-opt-btn:hover {
+  border-color: var(--accent-border-light);
+}
+:root[data-theme="light"] .pay-opt-btn.is-selected.is-pending {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(217, 119, 6, 0.58);
+  color: #92400e;
+}
+:root[data-theme="light"] .pay-opt-btn.is-selected.is-paid {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(5, 150, 105, 0.58);
+  color: #065f46;
+}
 .agenda-add-card {
   width: 100%;
   cursor: pointer;

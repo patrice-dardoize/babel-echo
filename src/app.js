@@ -1556,6 +1556,57 @@ function renderRelancesView() {
 
 /* -------------------- View 2: Rendez-vous (Single Synced Google Calendar) -------------------- */
 
+const PAYMENT_STATUSES = [
+  { id: 'pending', icon: '⏳', label: 'Paiement en attente', short: 'En attente', paid: false },
+  { id: 'cash', icon: '💵', label: 'Payé en espèces', short: 'Espèces', paid: true },
+  { id: 'check', icon: '🧾', label: 'Payé par chèque', short: 'Chèque', paid: true },
+  { id: 'transfer', icon: '🏦', label: 'Payé par virement', short: 'Virement', paid: true }
+];
+
+function getPaymentDef(id) {
+  return PAYMENT_STATUSES.find((p) => p.id === id) || PAYMENT_STATUSES[0];
+}
+
+function getEventPaymentStatus(eventKey) {
+  return getPaymentDef(app.store.reminderStates?.[eventKey]?.paymentStatus).id;
+}
+
+async function setEventPaymentStatus(eventKey, nextPayStatus) {
+  const validId = getPaymentDef(nextPayStatus).id;
+  const prev = app.store.reminderStates[eventKey] || {};
+  app.store.reminderStates[eventKey] = {
+    ...prev,
+    paymentStatus: validId,
+    updatedAt: Date.now()
+  };
+  await saveStore();
+}
+
+function renderAgendaPaymentDropdown(eventKey, compact = false) {
+  const cur = getPaymentDef(getEventPaymentStatus(eventKey));
+  const ddKey = `pay::${eventKey}`;
+  const isOpen = app.openDropdown === ddKey;
+  return `
+    <div class="glass-dd" style="display:inline-flex;">
+      <button type="button" data-dd-toggle="${escapeHtml(ddKey)}" class="pay-dd-btn ${cur.paid ? 'is-paid' : 'is-pending'}" title="Statut du paiement : ${escapeHtml(cur.label)} (cliquer pour modifier)">
+        <span>${cur.icon} ${escapeHtml(compact ? cur.short : cur.label)}</span>
+        <span style="opacity:0.75;font-size:10px;">▾</span>
+      </button>
+      ${
+        isOpen
+          ? `<div class="glass-dd-menu" style="left:auto;right:0;min-width:205px;">
+              ${PAYMENT_STATUSES.map(
+                (p) => `
+                <button type="button" class="glass-dd-item ${cur.id === p.id ? 'active' : ''}" data-set-pay-event="${escapeHtml(eventKey)}" data-pay-val="${p.id}">
+                  <span>${p.icon} ${escapeHtml(p.label)}</span>${cur.id === p.id ? '<span>✓</span>' : ''}
+                </button>`
+              ).join('')}
+            </div>`
+          : ''
+      }
+    </div>`;
+}
+
 function renderAgendaView() {
   const activeCal = getActiveCalendar();
   const items = getEnrichedEvents({ respectHorizon: true });
@@ -1592,16 +1643,19 @@ function renderAgendaView() {
                   .map(({ event, contact, status }) => {
                     const startT = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(new Date(event.start));
                     const endT = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(new Date(event.end));
+                    const isPayOpen = app.openDropdown === `pay::${event.key}`;
+                    const openCls = isPayOpen ? 'has-open-dd' : '';
 
                     if (viewMode === 'compact') {
                       return `
-                        <div class="glass-card glass-card-hover agenda-compact-row">
+                        <div class="glass-card glass-card-hover agenda-compact-row ${openCls}">
                           <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap;min-width:0;">
                             <span class="time-chip mono">${startT} – ${endT}</span>
                             <strong style="font-size:13.5px;">${escapeHtml(event.title)}</strong>
                             ${event.source === 'local' ? '<span style="color:var(--accent-amber);font-size:11.5px;font-weight:600;">Local</span>' : ''}
                           </div>
                           <div class="rdv-actions-group">
+                            ${renderAgendaPaymentDropdown(event.key, true)}
                             ${
                               contact
                                 ? `${renderSourcePill(contact.source)} <span class="hide-mobile" style="font-size:12px;color:var(--text-muted);">${escapeHtml(getContactDisplayName(contact))}</span>`
@@ -1620,13 +1674,16 @@ function renderAgendaView() {
 
                     if (viewMode === 'cards') {
                       return `
-                        <article class="glass-card glass-card-hover agenda-card">
+                        <article class="glass-card glass-card-hover agenda-card ${openCls}">
                           <div style="display:flex;flex-direction:column;gap:7px;">
                             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                              <span class="time-chip mono">${startT} – ${endT}</span>
-                              <span style="font-size:11.5px;color:var(--text-dim);">
-                                ${escapeHtml(event.calendarName || 'Agenda')}${event.source === 'local' ? ' · <span style="color:var(--accent-amber);font-weight:600;">Local</span>' : ''}
-                              </span>
+                              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                                <span class="time-chip mono">${startT} – ${endT}</span>
+                                <span style="font-size:11.5px;color:var(--text-dim);">
+                                  ${escapeHtml(event.calendarName || 'Agenda')}${event.source === 'local' ? ' · <span style="color:var(--accent-amber);font-weight:600;">Local</span>' : ''}
+                                </span>
+                              </div>
+                              ${renderAgendaPaymentDropdown(event.key, false)}
                             </div>
                             <div style="font-weight:700;font-size:14.5px;">${escapeHtml(event.title)}</div>
                             ${event.location ? `<div style="font-size:12px;color:var(--text-muted);">📍 ${escapeHtml(event.location)}</div>` : ''}
@@ -1654,7 +1711,7 @@ function renderAgendaView() {
                     }
 
                     return `
-                      <div class="glass-card glass-card-hover agenda-event-row">
+                      <div class="glass-card glass-card-hover agenda-event-row ${openCls}">
                         <div style="display:flex;align-items:center;gap:12px;min-width:0;">
                           <div class="time-chip mono" style="text-align:center;">
                             ${startT}<br><span style="font-size:10.5px;opacity:0.8;">${endT}</span>
@@ -1669,6 +1726,7 @@ function renderAgendaView() {
                         </div>
 
                         <div class="rdv-actions-group">
+                          ${renderAgendaPaymentDropdown(event.key, false)}
                           ${
                             contact
                               ? `${renderSourcePill(contact.source)} <span style="font-size:12.5px;">${escapeHtml(getContactDisplayName(contact))}</span>`
@@ -4269,6 +4327,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
       : '';
   const initialLocation = isEdit ? existingEv.location || '' : getDefaultAddressValue(app.settings);
   const initialDesc = isEdit ? existingEv.description || '' : '';
+  let pickedPayStatus = isEdit ? getEventPaymentStatus(existingEv.key) : 'pending';
 
   openModal(`
     <div class="modal-header">
@@ -4378,6 +4437,19 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
         <textarea id="rdv-desc" rows="2" class="glass-input" placeholder="Code d'accès, précisions…">${escapeHtml(initialDesc)}</textarea>
       </label>
 
+      <div class="field-col">
+        <span>Statut du paiement</span>
+        <div class="pay-opt-grid" role="radiogroup" aria-label="Statut du paiement">
+          ${PAYMENT_STATUSES.map(
+            (p) => `
+            <button type="button" data-rdv-pay="${p.id}" aria-pressed="${pickedPayStatus === p.id ? 'true' : 'false'}" class="pay-opt-btn ${p.paid ? 'is-paid' : 'is-pending'} ${pickedPayStatus === p.id ? 'is-selected' : ''}">
+              <span>${p.icon} ${escapeHtml(p.label)}</span>
+              <span class="rdv-pay-check">${pickedPayStatus === p.id ? '✓' : ''}</span>
+            </button>`
+          ).join('')}
+        </div>
+      </div>
+
       <div class="modal-footer" style="${isEdit ? 'justify-content:space-between;' : ''}">
         ${
           isEdit
@@ -4396,6 +4468,19 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
   const motifInp = $('#rdv-motif');
   const titleInp = $('#rdv-title');
   let titleManuallyEdited = isEdit;
+
+  $$('[data-rdv-pay]').forEach((btn) => {
+    btn.onclick = () => {
+      pickedPayStatus = btn.dataset.rdvPay;
+      $$('[data-rdv-pay]').forEach((el) => {
+        const active = el.dataset.rdvPay === pickedPayStatus;
+        el.classList.toggle('is-selected', active);
+        el.setAttribute('aria-pressed', active ? 'true' : 'false');
+        const chk = el.querySelector('.rdv-pay-check');
+        if (chk) chk.textContent = active ? '✓' : '';
+      });
+    };
+  });
 
   const autoUpdateTitle = () => {
     if (titleManuallyEdited) return;
@@ -4627,6 +4712,12 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
         } else {
           delete app.store.eventContactLinks[newKey];
         }
+        const prevRem = app.store.reminderStates[newKey] || {};
+        app.store.reminderStates[newKey] = {
+          ...prevRem,
+          paymentStatus: pickedPayStatus,
+          updatedAt: Date.now()
+        };
 
         await saveStore();
         closeModal();
@@ -4703,6 +4794,14 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
 
       if (contactId && createdKey) {
         app.store.eventContactLinks[createdKey] = { contactId, updatedAt: Date.now() };
+      }
+      if (createdKey) {
+        const prevRem = app.store.reminderStates[createdKey] || {};
+        app.store.reminderStates[createdKey] = {
+          ...prevRem,
+          paymentStatus: pickedPayStatus,
+          updatedAt: Date.now()
+        };
       }
 
       await saveStore();
@@ -5508,6 +5607,18 @@ function bindActiveViewEvents() {
 
   $$('[data-edit-event]').forEach((btn) => {
     btn.onclick = () => openAppointmentModal({ editEventKey: btn.dataset.editEvent });
+  });
+
+  $$('[data-set-pay-event]').forEach((btn) => {
+    btn.onclick = async (e) => {
+      e.stopPropagation();
+      const key = btn.dataset.setPayEvent;
+      const val = btn.dataset.payVal;
+      app.openDropdown = null;
+      await setEventPaymentStatus(key, val);
+      showToast(`Paiement : ${getPaymentDef(val).label} ✓`);
+      renderApp();
+    };
   });
 
   // Agenda View

@@ -239,14 +239,21 @@ export function buildDemoDataset() {
       status: 'sent',
       channel: 'sms',
       templateId: 'tpl-court',
+      paymentStatus: 'transfer',
       sentAt: Date.now() - 3600000,
       updatedAt: Date.now() - 3600000
     },
     'demo-babel-echo::evt1': {
       status: 'prepared',
       templateId: 'tpl-rappel-j1',
+      paymentStatus: 'cash',
       preparedAt: Date.now() - 1800000,
       updatedAt: Date.now() - 1800000
+    },
+    'demo-babel-echo::evt4': {
+      status: 'to_prepare',
+      paymentStatus: 'check',
+      updatedAt: Date.now() - 900000
     }
   };
 
