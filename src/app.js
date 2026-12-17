@@ -3710,14 +3710,16 @@ function syncBrowserHistory() {
 /* -------------------- Modals -------------------- */
 
 let activeModalOnClose = null;
+let activeModalCloseOnBackdrop = true;
 
-function openModal(html, { wide = false, cloud = false, fullMap = false, onClose = null } = {}) {
+function openModal(html, { wide = false, cloud = false, fullMap = false, closeOnBackdrop = !fullMap, onClose = null } = {}) {
   if (typeof activeModalOnClose === 'function') {
     const prevCleanup = activeModalOnClose;
     activeModalOnClose = null;
     try { prevCleanup(); } catch {}
   }
   activeModalOnClose = typeof onClose === 'function' ? onClose : null;
+  activeModalCloseOnBackdrop = Boolean(closeOnBackdrop);
   const backdrop = $('#modal-backdrop');
   const wasHidden = backdrop.classList.contains('hidden');
   const card = $('#modal-card');
@@ -7839,7 +7841,7 @@ function bindGlobalEvents() {
 
   // Close modal when clicking backdrop or pressing Escape
   $('#modal-backdrop').onclick = (e) => {
-    if (e.target.id === 'modal-backdrop') closeModal();
+    if (e.target.id === 'modal-backdrop' && activeModalCloseOnBackdrop) closeModal();
   };
   window.addEventListener('popstate', (e) => {
     if (navHistory.ignoreNextPopCount > 0) {
