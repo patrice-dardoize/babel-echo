@@ -161,6 +161,8 @@ const app = {
   contactSearch: '',
   mobContactSearchOpen: false,
   activeTemplateId: null,
+  templateViewMode: 'list', // list | edit | create
+  templateDraft: null,
   syncing: false,
   lastSyncAt: null,
   cloudSaveState: 'idle', // idle | saving | saved | error
@@ -1185,6 +1187,11 @@ function renderShellChrome() {
       const curItem = primaryItems.find((x) => x.id === app.nav) || primaryItems[0];
       curIcon = curItem.icon;
       curLabel = curItem.label;
+      if (app.nav === 'templates' && app.templateViewMode === 'create') {
+        curLabel = 'Nouveau message';
+      } else if (app.nav === 'templates' && app.templateViewMode === 'edit') {
+        curLabel = 'Modifier le message';
+      }
     }
 
     mobWrap.classList.toggle('hidden', isMobMenuOpen);
@@ -1466,6 +1473,11 @@ function renderShellChrome() {
     const showContactFab = app.nav === 'contacts' && !isMobMenuOpen;
     fabNewContact.classList.toggle('hidden', !showContactFab);
   }
+  const fabNewTemplate = $('#fab-new-template');
+  if (fabNewTemplate) {
+    const showTemplateFab = app.nav === 'templates' && app.templateViewMode === 'list' && !isMobMenuOpen;
+    fabNewTemplate.classList.toggle('hidden', !showTemplateFab);
+  }
   if (mobOverlay) {
     mobOverlay.classList.toggle('hidden', !isMobMenuOpen);
     if (isMobMenuOpen) {
@@ -1541,6 +1553,8 @@ function renderShellChrome() {
       e.stopPropagation();
       if (btn.dataset.nav !== 'contacts') app.mobContactSearchOpen = false;
       if (btn.dataset.nav !== 'relances') app.mobRelanceSearchOpen = false;
+      app.templateViewMode = 'list';
+      app.templateDraft = null;
       app.nav = btn.dataset.nav;
       app.openDropdown = null;
       renderApp();
@@ -1552,6 +1566,8 @@ function renderShellChrome() {
       e.stopPropagation();
       app.mobContactSearchOpen = false;
       app.mobRelanceSearchOpen = false;
+      app.templateViewMode = 'list';
+      app.templateDraft = null;
       app.nav = 'settings';
       app.settingsTab = btn.dataset.stab;
       app.openDropdown = null;
@@ -2454,11 +2470,6 @@ function serializeNodesToTemplateText(node) {
 
 function renderTemplatesView() {
   const templates = app.store.templates?.length ? app.store.templates : DEFAULT_TEMPLATES;
-  if (!app.activeTemplateId || !templates.some((x) => x.id === app.activeTemplateId)) {
-    app.activeTemplateId = templates[0].id;
-  }
-  const active = templates.find((x) => x.id === app.activeTemplateId) || templates[0];
-
   const sampleEvent = getEnrichedEvents({ respectHorizon: false })[0]?.event || {
     title: 'Bilan suivi — Sophie Laurent',
     motif: 'bilan de suivi',
@@ -2473,58 +2484,57 @@ function renderTemplatesView() {
     fullName: 'Sophie Laurent'
   };
 
-  const renderedPlain = renderTemplateText(active.body, sampleEvent, sampleContact, app.settings, {
-    highlight: false,
-    lang: getLang()
-  });
-  const renderedHtml = renderTemplateText(active.body, sampleEvent, sampleContact, app.settings, {
-    highlight: true,
-    lang: getLang()
-  });
-  const smsStats = analyzeSmsLength(renderedPlain);
+  if (app.templateViewMode === 'edit' || app.templateViewMode === 'create') {
+    const isCreate = app.templateViewMode === 'create';
+    const draft = app.templateDraft || {
+      id: null,
+      name: '',
+      body: '',
+      isDefault: false
+    };
+    const renderedPlain = renderTemplateText(draft.body || '', sampleEvent, sampleContact, app.settings, {
+      highlight: false,
+      lang: getLang()
+    });
+    const renderedHtml = renderTemplateText(draft.body || '', sampleEvent, sampleContact, app.settings, {
+      highlight: true,
+      lang: getLang()
+    });
+    const smsStats = analyzeSmsLength(renderedPlain);
+    const isMob = isMobileViewport();
 
-  return `
-    <div class="templates-layout">
-      <aside class="glass-panel" style="padding:14px;display:flex;flex-direction:column;gap:10px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-          <strong style="font-size:14px;">${escapeHtml(t('navTemplates'))}</strong>
-          <button id="btn-add-template" type="button" class="glass-btn glass-btn-sm glass-btn-primary">+ Nouveau</button>
-        </div>
-        <div style="display:flex;flex-direction:column;gap:7px;">
-          ${templates
-            .map(
-              (tpl) => `
-            <button type="button" class="tpl-list-item ${tpl.id === active.id ? 'active' : ''}" data-select-tpl="${escapeHtml(tpl.id)}">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-                <strong style="font-size:13px;">${escapeHtml(tpl.name)}</strong>
-                ${tpl.isDefault ? '<span style="font-size:10.5px;opacity:0.85;">★ Défaut</span>' : ''}
-              </div>
-              <div style="font-size:11.5px;color:var(--text-dim);margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                ${escapeHtml(tpl.body)}
-              </div>
-            </button>`
-            )
-            .join('')}
-        </div>
-      </aside>
+    const defaultCheckboxHtml = `
+      <label class="tpl-default-check">
+        <input id="chk-tpl-default" type="checkbox" ${draft.isDefault ? 'checked' : ''} />
+        <span>Modèle par défaut</span>
+      </label>
+    `;
+    const trashIconSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`;
+    const canDelete = !isCreate && templates.length > 1;
+    const delBtnHtml = canDelete
+      ? `<button id="btn-delete-template" type="button" class="glass-btn glass-btn-sm glass-btn-danger">${trashIconSvg}<span>${escapeHtml(t('delete'))}</span></button>`
+      : '';
 
-      <section class="glass-panel" style="padding:18px;display:flex;flex-direction:column;gap:14px;">
-        <div class="form-grid-2">
-          <label class="field-col">
-            <span>Nom du modèle</span>
-            <input id="inp-tpl-name" type="text" class="glass-input" value="${escapeHtml(active.name)}" />
-          </label>
-          <label class="field-col">
-            <span>Mots-clés auto (séparés par virgule)</span>
-            <input id="inp-tpl-keywords" type="text" class="glass-input" value="${escapeHtml(active.keywords || '')}" placeholder="ex: 1er, bilan, contrôle" />
-          </label>
+    return `
+      <section class="glass-panel tpl-editor-panel">
+        <div class="tpl-editor-head">
+          ${
+            isMob
+              ? defaultCheckboxHtml
+              : `<h2 class="tpl-editor-title">${isCreate ? '✨ Nouveau message' : '✏️ Modifier le message'}</h2>`
+          }
+          <span id="lbl-tpl-stats" class="tpl-stats-pill mono">
+            ${smsStats.length} car. · ${smsStats.segments} SMS${smsStats.isUnicode ? ' (Unicode)' : ''}
+          </span>
         </div>
+
+        <label class="field-col">
+          <span>Nom du message</span>
+          <input id="inp-tpl-name" type="text" class="glass-input" value="${escapeHtml(draft.name)}" placeholder="Ex : Rappel J-1 standard" />
+        </label>
 
         <div class="field-col">
-          <span style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-            <span>Cliquer sur un tag ou taper <strong class="mono">@</strong> dans le message pour l’insérer en pastille :</span>
-            <button type="button" class="glass-btn glass-btn-sm" id="btn-jump-address-tags">📍 Gérer les tags d'adresse</button>
-          </span>
+          <span style="color:var(--text-dim);">Cliquer sur un tag ou taper <strong class="mono" style="color:var(--text-main);">@</strong> dans le message pour l’insérer en pastille :</span>
           <div class="tags-bar">
             ${getAllDynamicTags(app.settings, getLang())
               .map((tag) => {
@@ -2539,35 +2549,91 @@ function renderTemplatesView() {
         </div>
 
         <div class="field-col">
-          <span style="display:flex;justify-content:space-between;align-items:center;">
-            <span>Corps du message</span>
-            <span id="lbl-tpl-stats" class="mono" style="font-size:12px;color:var(--text-muted);">
-              ${smsStats.length} car. · ${smsStats.segments} SMS${smsStats.isUnicode ? ' (Unicode)' : ''}
-            </span>
-          </span>
+          <span>Corps du message</span>
           <div id="inp-tpl-body" class="glass-input tpl-rich-editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Rédigez votre modèle de SMS…"></div>
         </div>
 
         <div class="field-col">
           <span style="color:var(--text-dim);">Aperçu en direct (${escapeHtml(getContactDisplayName(sampleContact))}) :</span>
-          <div id="tpl-live-preview" class="sms-bubble">${renderedHtml}</div>
+          <div id="tpl-live-preview" class="sms-bubble">${renderedHtml || '<span style="opacity:0.6;">L’aperçu du SMS s’affichera ici…</span>'}</div>
         </div>
 
-        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding-top:8px;border-top:1px solid var(--glass-border);">
-          <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
-            <input id="chk-tpl-default" type="checkbox" ${active.isDefault ? 'checked' : ''} />
-            <span>Modèle par défaut</span>
-          </label>
+        <div class="tpl-editor-footer">
+          ${isMob ? (delBtnHtml || '<span></span>') : defaultCheckboxHtml}
           <div class="rdv-actions-group">
-            ${
-              templates.length > 1
-                ? `<button id="btn-delete-template" type="button" class="glass-btn glass-btn-danger">${t('delete')}</button>`
-                : ''
-            }
-            <button id="btn-save-template" type="button" class="glass-btn glass-btn-primary">💾 ${t('save')}</button>
+            ${!isMob ? delBtnHtml : ''}
+            <button type="button" class="glass-btn glass-btn-sm" data-tpl-cancel>Annuler</button>
+            <button id="btn-save-template" type="button" class="glass-btn glass-btn-sm glass-btn-primary">${isCreate ? '✓ Créer le message' : `💾 ${escapeHtml(t('save'))}`}</button>
           </div>
         </div>
       </section>
+    `;
+  }
+
+  const viewMode = app.settings.viewMode || 'cards';
+
+  return `
+    <div class="templates-grid-${viewMode} has-fab-space">
+      ${templates
+        .map((tpl) => {
+          const plain = renderTemplateText(tpl.body || '', sampleEvent, sampleContact, app.settings, {
+            highlight: false,
+            lang: getLang()
+          });
+          const smsStats = analyzeSmsLength(plain);
+          const statsTxt = `${smsStats.length} car. · ${smsStats.segments} SMS`;
+
+          if (viewMode === 'compact') {
+            return `
+              <button type="button" class="glass-card glass-card-hover tpl-compact-row" data-open-tpl="${escapeHtml(tpl.id)}">
+                <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+                  <strong style="font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(tpl.name)}</strong>
+                  ${tpl.isDefault ? '<span class="tpl-default-pill">★ Défaut</span>' : ''}
+                  <span class="hide-mobile" style="font-size:12px;color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(tpl.body)}</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                  <span class="mono" style="font-size:11.5px;color:var(--text-muted);">${statsTxt}</span>
+                  <span style="font-size:12px;opacity:0.75;" aria-hidden="true">✏️</span>
+                </div>
+              </button>
+            `;
+          }
+
+          if (viewMode === 'list') {
+            return `
+              <button type="button" class="glass-card glass-card-hover tpl-list-row" data-open-tpl="${escapeHtml(tpl.id)}">
+                <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">
+                  <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                    <strong style="font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(tpl.name)}</strong>
+                    ${tpl.isDefault ? '<span class="tpl-default-pill">★ Défaut</span>' : ''}
+                  </div>
+                  <div style="display:flex;align-items:center;gap:10px;flex-shrink:0;">
+                    <span class="mono" style="font-size:11.5px;color:var(--text-muted);">${statsTxt}</span>
+                    <span style="font-size:12px;color:var(--text-muted);">✏️ Modifier</span>
+                  </div>
+                </div>
+                <p class="tpl-body-clamp-2">${escapeHtml(tpl.body)}</p>
+              </button>
+            `;
+          }
+
+          return `
+            <button type="button" class="glass-card glass-card-hover tpl-card" data-open-tpl="${escapeHtml(tpl.id)}">
+              <div style="display:flex;flex-direction:column;gap:8px;min-width:0;">
+                <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
+                  <strong style="font-size:14.5px;line-height:1.3;">${escapeHtml(tpl.name)}</strong>
+                  ${tpl.isDefault ? '<span class="tpl-default-pill">★ Défaut</span>' : ''}
+                </div>
+                <p class="tpl-body-clamp-3">${escapeHtml(tpl.body)}</p>
+              </div>
+              <div class="tpl-card-foot">
+                <span class="mono">${statsTxt}</span>
+                <span style="font-weight:600;color:var(--text-main);opacity:0.88;">✏️ Modifier</span>
+              </div>
+            </button>
+          `;
+        })
+        .join('')}
     </div>
   `;
 }
@@ -3504,7 +3570,11 @@ const navHistory = {
 };
 
 function getCurrentRouteKey() {
-  return app.nav === 'settings' ? `settings:${app.settingsTab || 'google'}` : app.nav || 'relances';
+  if (app.nav === 'settings') return `settings:${app.settingsTab || 'google'}`;
+  if (app.nav === 'templates' && app.templateViewMode !== 'list') {
+    return `templates:${app.templateViewMode}:${app.templateDraft?.id || 'new'}`;
+  }
+  return app.nav || 'relances';
 }
 
 function buildRouteHistoryState(type = 'route') {
@@ -3512,7 +3582,9 @@ function buildRouteHistoryState(type = 'route') {
     babelEcho: true,
     type,
     nav: app.nav || 'relances',
-    settingsTab: app.settingsTab || 'google'
+    settingsTab: app.settingsTab || 'google',
+    templateViewMode: app.nav === 'templates' ? app.templateViewMode || 'list' : 'list',
+    templateId: app.nav === 'templates' && app.templateViewMode === 'edit' ? app.templateDraft?.id || app.activeTemplateId || null : null
   };
 }
 
@@ -6053,48 +6125,50 @@ function bindActiveViewEvents() {
   });
 
   // Templates View
-  $$('[data-select-tpl]').forEach((btn) => {
+  $$('[data-open-tpl]').forEach((btn) => {
     btn.onclick = () => {
-      app.activeTemplateId = btn.dataset.selectTpl;
+      const list = app.store.templates?.length ? app.store.templates : DEFAULT_TEMPLATES;
+      const tpl = list.find((x) => x.id === btn.dataset.openTpl);
+      if (!tpl) return;
+      app.activeTemplateId = tpl.id;
+      app.templateViewMode = 'edit';
+      app.templateDraft = {
+        id: tpl.id,
+        name: tpl.name || '',
+        body: tpl.body || '',
+        isDefault: Boolean(tpl.isDefault)
+      };
+      renderApp();
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    };
+  });
+
+  $$('[data-tpl-cancel]').forEach((btn) => {
+    btn.onclick = () => {
+      app.templateViewMode = 'list';
+      app.templateDraft = null;
       renderApp();
     };
   });
 
-  const jumpAddrBtn = $('#btn-jump-address-tags');
-  if (jumpAddrBtn) {
-    jumpAddrBtn.onclick = () => {
-      app.nav = 'settings';
-      app.settingsTab = 'matching';
-      renderApp();
+  const inpTplName = $('#inp-tpl-name');
+  if (inpTplName && app.templateDraft) {
+    inpTplName.oninput = (e) => {
+      app.templateDraft.name = e.target.value;
     };
   }
-
-  const addTplBtn = $('#btn-add-template');
-  if (addTplBtn) {
-    addTplBtn.onclick = async () => {
-      const id = 'tpl-' + Date.now();
-      app.store.templates.push({
-        id,
-        name: `Nouveau modèle ${app.store.templates.length + 1}`,
-        keywords: '',
-        isDefault: false,
-        body: 'Bonjour {{prenom}}, rappel de votre rendez-vous {{jour}} {{date}} à {{heure}} ({{adresse}}). {{signature}}'
-      });
-      app.store.templatesUpdatedAt = Date.now();
-      app.activeTemplateId = id;
-      await saveStore();
-      renderApp();
+  const chkTplDef = $('#chk-tpl-default');
+  if (chkTplDef && app.templateDraft) {
+    chkTplDef.onchange = (e) => {
+      app.templateDraft.isDefault = e.target.checked;
     };
   }
 
   const tplBodyEl = $('#inp-tpl-body');
-  if (tplBodyEl) {
-    const activeTpl =
-      (app.store.templates || DEFAULT_TEMPLATES).find((x) => x.id === app.activeTemplateId) ||
-      (app.store.templates || DEFAULT_TEMPLATES)[0];
-
+  if (tplBodyEl && app.templateDraft) {
+    const draftTpl = app.templateDraft;
     tplBodyEl.innerHTML = '';
-    tplBodyEl.appendChild(templateTextToFragment(activeTpl?.body || ''));
+    tplBodyEl.appendChild(templateTextToFragment(draftTpl.body || ''));
 
     const sampleEv = getEnrichedEvents({ respectHorizon: false })[0]?.event || {
       title: 'Bilan suivi — Sophie Laurent',
@@ -6150,6 +6224,7 @@ function bindActiveViewEvents() {
 
     const refreshTplPreview = () => {
       const rawBody = serializeNodesToTemplateText(tplBodyEl);
+      draftTpl.body = rawBody;
       const plain = renderTemplateText(rawBody, sampleEv, sampleCnt, app.settings, {
         highlight: false,
         lang: getLang()
@@ -6160,7 +6235,7 @@ function bindActiveViewEvents() {
       });
       const stats = analyzeSmsLength(plain);
       const prevEl = $('#tpl-live-preview');
-      if (prevEl) prevEl.innerHTML = html;
+      if (prevEl) prevEl.innerHTML = html || '<span style="opacity:0.6;">L’aperçu du SMS s’affichera ici…</span>';
       const statsEl = $('#lbl-tpl-stats');
       if (statsEl) {
         statsEl.textContent = `${stats.length} car. · ${stats.segments} SMS${stats.isUnicode ? ' (Unicode)' : ''}`;
@@ -6526,35 +6601,75 @@ function bindActiveViewEvents() {
   }
 
   const saveTplBtn = $('#btn-save-template');
-  if (saveTplBtn) {
+  if (saveTplBtn && app.templateDraft) {
     saveTplBtn.onclick = async () => {
-      const tpl = app.store.templates.find((x) => x.id === app.activeTemplateId);
-      if (!tpl) return;
-      tpl.name = $('#inp-tpl-name').value.trim() || 'Modèle sans nom';
-      tpl.keywords = $('#inp-tpl-keywords').value.trim();
-      tpl.body = serializeNodesToTemplateText($('#inp-tpl-body'));
-      const isDef = $('#chk-tpl-default').checked;
-      if (isDef) {
-        for (const item of app.store.templates) item.isDefault = item.id === tpl.id;
+      if (!Array.isArray(app.store.templates) || !app.store.templates.length) {
+        app.store.templates = DEFAULT_TEMPLATES.map((x) => ({ ...x }));
+      }
+      const nameVal = ($('#inp-tpl-name')?.value || app.templateDraft.name || '').trim();
+      const bodyVal = serializeNodesToTemplateText($('#inp-tpl-body')).trim();
+      const isDef = Boolean($('#chk-tpl-default')?.checked);
+      if (!nameVal) {
+        showToast('Saisissez un nom pour ce message');
+        $('#inp-tpl-name')?.focus();
+        return;
+      }
+      if (!bodyVal) {
+        showToast('Rédigez le contenu du message avant d’enregistrer');
+        $('#inp-tpl-body')?.focus();
+        return;
+      }
+      if (app.templateViewMode === 'create') {
+        const newId = 'tpl-' + Date.now();
+        if (isDef) {
+          for (const item of app.store.templates) item.isDefault = false;
+        }
+        app.store.templates.push({
+          id: newId,
+          name: nameVal,
+          isDefault: isDef || app.store.templates.length === 0,
+          body: bodyVal
+        });
+        app.activeTemplateId = newId;
+        showToast(`Message « ${nameVal} » créé ✓`);
       } else {
-        tpl.isDefault = false;
+        const tpl = app.store.templates.find((x) => x.id === app.templateDraft.id);
+        if (tpl) {
+          tpl.name = nameVal;
+          tpl.body = bodyVal;
+          delete tpl.keywords;
+          if (isDef) {
+            for (const item of app.store.templates) item.isDefault = item.id === tpl.id;
+          } else {
+            tpl.isDefault = false;
+          }
+        }
+        showToast('Message enregistré et synchronisé ✓');
       }
       app.store.templatesUpdatedAt = Date.now();
+      app.templateViewMode = 'list';
+      app.templateDraft = null;
       await saveStore();
-      showToast('Modèle enregistré et synchronisé ✓');
       renderApp();
     };
   }
 
   const delTplBtn = $('#btn-delete-template');
-  if (delTplBtn) {
+  if (delTplBtn && app.templateDraft) {
     delTplBtn.onclick = async () => {
-      if (app.store.templates.length <= 1) return;
-      app.store.templates = app.store.templates.filter((x) => x.id !== app.activeTemplateId);
-      app.activeTemplateId = app.store.templates[0].id;
+      if (!Array.isArray(app.store.templates) || app.store.templates.length <= 1) return;
+      const targetId = app.templateDraft.id;
+      const removed = app.store.templates.find((x) => x.id === targetId);
+      app.store.templates = app.store.templates.filter((x) => x.id !== targetId);
+      if (removed?.isDefault && app.store.templates.length) {
+        app.store.templates[0].isDefault = true;
+      }
+      app.activeTemplateId = app.store.templates[0]?.id || null;
       app.store.templatesUpdatedAt = Date.now();
+      app.templateViewMode = 'list';
+      app.templateDraft = null;
       await saveStore();
-      showToast('Modèle supprimé');
+      showToast('Message supprimé');
       renderApp();
     };
   }
@@ -6564,6 +6679,8 @@ function bindActiveViewEvents() {
     btn.onclick = () => {
       app.mobContactSearchOpen = false;
       app.mobRelanceSearchOpen = false;
+      app.templateViewMode = 'list';
+      app.templateDraft = null;
       app.nav = 'settings';
       app.settingsTab = btn.dataset.stabInline;
       app.openDropdown = null;
@@ -7335,6 +7452,21 @@ function bindGlobalEvents() {
   if (fabRdv) fabRdv.onclick = () => openNewAppointmentModal('');
   const fabContact = $('#fab-new-contact');
   if (fabContact) fabContact.onclick = () => openCreateContactModal();
+  const fabTemplate = $('#fab-new-template');
+  if (fabTemplate) {
+    fabTemplate.onclick = () => {
+      app.templateViewMode = 'create';
+      app.templateDraft = {
+        id: null,
+        name: '',
+        body: 'Bonjour {{prenom}}, rappel de votre rendez-vous {{jour}} {{date}} à {{heure}} ({{adresse}}). {{signature}}',
+        isDefault: false
+      };
+      renderApp();
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      $('#inp-tpl-name')?.focus();
+    };
+  }
 
   $('#btn-demo-connect-google').onclick = () => syncAllWithGoogle({ interactive: true });
   $('#btn-demo-exit').onclick = async () => {
@@ -7390,6 +7522,21 @@ function bindGlobalEvents() {
       if (st.nav) app.nav = st.nav;
       if (app.nav !== 'contacts') app.mobContactSearchOpen = false;
       if (app.nav !== 'relances') app.mobRelanceSearchOpen = false;
+      if (app.nav === 'templates' && st.templateViewMode === 'edit' && st.templateId) {
+        const list = app.store.templates?.length ? app.store.templates : DEFAULT_TEMPLATES;
+        const found = list.find((x) => x.id === st.templateId);
+        if (found) {
+          app.activeTemplateId = found.id;
+          app.templateViewMode = 'edit';
+          app.templateDraft = { id: found.id, name: found.name || '', body: found.body || '', isDefault: Boolean(found.isDefault) };
+        } else {
+          app.templateViewMode = 'list';
+          app.templateDraft = null;
+        }
+      } else {
+        app.templateViewMode = 'list';
+        app.templateDraft = null;
+      }
       if (st.settingsTab) app.settingsTab = st.settingsTab;
       const nextRouteKey = getCurrentRouteKey();
       navHistory.lastRouteKey = nextRouteKey;
@@ -7440,6 +7587,14 @@ function bindGlobalEvents() {
         app.search = '';
         app.mobRelanceSearchOpen = false;
       }
+      renderApp();
+      return;
+    }
+    if (app.nav === 'templates' && app.templateViewMode !== 'list') {
+      if (document.querySelector('.tpl-mention-menu')) return;
+      e.preventDefault();
+      app.templateViewMode = 'list';
+      app.templateDraft = null;
       renderApp();
     }
   });

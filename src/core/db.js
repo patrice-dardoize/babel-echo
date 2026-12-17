@@ -52,21 +52,18 @@ export const DEFAULT_TEMPLATES = [
   {
     id: 'tpl-rappel-j1',
     name: 'Rappel J-1 standard',
-    keywords: '',
     isDefault: true,
     body: "Bonjour {{prenom}}, je vous rappelle votre rendez-vous ({{motif}}) {{jour}} {{date}} à {{heure}} au {{adresse}}. Merci de me prévenir en cas d'empêchement. {{signature}}"
   },
   {
     id: 'tpl-premier-rdv',
     name: '1er RDV + Accès',
-    keywords: '1er, premier, initial, découverte',
     isDefault: false,
     body: 'Bonjour {{civilite}} {{nom}}, petit rappel pour notre premier rendez-vous {{jour}} {{date}} à {{heure}} ({{adresse}}). À très bientôt ! {{signature}}'
   },
   {
     id: 'tpl-court',
     name: 'Confirmation courte',
-    keywords: 'bilan, contrôle, suivi, point',
     isDefault: false,
     body: 'Bonjour {{prenom}}, confirmation de votre RDV {{jour}} {{date}} à {{heure}} ({{adresse}}). À bientôt ! {{signature}}'
   }

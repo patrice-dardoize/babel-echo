@@ -224,18 +224,6 @@ export function pickAutoTemplate(event, contact, templates = []) {
     if (found) return found;
   }
 
-  const hay = normalizeText(`${event.title || ''} ${event.motif || ''} ${event.description || ''}`);
-  for (const tpl of templates) {
-    if (!tpl.keywords) continue;
-    const kws = String(tpl.keywords)
-      .split(',')
-      .map((k) => normalizeText(k))
-      .filter((k) => k.length >= 2);
-    if (kws.some((kw) => hay.includes(kw))) {
-      return tpl;
-    }
-  }
-
   return templates.find((t) => t.isDefault) || templates[0];
 }
 
