@@ -3114,7 +3114,7 @@ function renderSettingsView() {
         <div class="glass-card settings-subcard">
           <div class="form-grid-2">
             <label class="field-col">
-              <span class="field-label" style="margin:0;">Signature par défaut ({{signature}})</span>
+              <span class="field-label" style="margin:0;">Signature par défaut</span>
               <input id="inp-set-signature" type="text" class="glass-input" value="${escapeHtml(app.settings.signature || '')}" placeholder="Ex : Patrice" />
             </label>
             <label class="field-col">
@@ -3127,12 +3127,12 @@ function renderSettingsView() {
         <div class="glass-card settings-subcard">
           <div class="panel-header" style="align-items:center;">
             <div>
-              <strong style="font-size:14px;">📍 Tags d'adresse utilisables dans les SMS (${addrTags.length})</strong>
+              <strong style="font-size:14px;">📍 Adresses utilisables dans les messages (${addrTags.length})</strong>
               <p class="settings-desc" style="margin-top:2px;">
-                Ajoutez autant de tags d'adresse que nécessaire (ex. <code>{{adresse}}</code>, <code>{{adresse_cabinet}}</code>, <code>{{adresse_visio}}</code>). Il doit toujours en rester au moins 1.
+                Ajoutez autant d'adresses que nécessaire (ex. Cabinet principal, Cabinet Lyon, Visio). Elles apparaissent comme pastilles dans l'éditeur de messages. Il doit toujours en rester au moins 1.
               </p>
             </div>
-            <button id="btn-add-addr-tag" type="button" class="glass-btn glass-btn-sm glass-btn-primary">+ Ajouter un tag d'adresse</button>
+            <button id="btn-add-addr-tag" type="button" class="glass-btn glass-btn-sm glass-btn-primary">+ Ajouter une adresse</button>
           </div>
 
           <div style="display:flex;flex-direction:column;gap:10px;">
@@ -3141,23 +3141,19 @@ function renderSettingsView() {
                 (a, idx) => `
               <div class="addr-tag-row" data-addr-id="${escapeHtml(a.id)}">
                 <div class="addr-tag-top">
-                  <span class="tag-chip tag-chip-addr mono" data-addr-chip="${escapeHtml(a.id)}" style="cursor:default;">📍 {{${escapeHtml(a.tag)}}}</span>
+                  <span class="tag-chip tag-chip-addr" data-addr-chip="${escapeHtml(a.id)}" style="cursor:default;">📍 ${escapeHtml(a.label || a.tag)}</span>
                   <div class="btn-row">
                     <button type="button" class="glass-btn glass-btn-sm ${a.isDefault ? 'glass-btn-active' : ''}" data-addr-default="${escapeHtml(a.id)}">
                       ${a.isDefault ? '★ Par défaut' : 'Définir par défaut'}
                     </button>
-                    <button type="button" class="glass-btn glass-btn-sm glass-btn-danger" data-addr-del="${escapeHtml(a.id)}" ${!canDeleteAddr ? 'disabled title="Il doit rester au moins 1 tag d\'adresse"' : 'title="Supprimer ce tag d\'adresse"'}>
+                    <button type="button" class="glass-btn glass-btn-sm glass-btn-danger" data-addr-del="${escapeHtml(a.id)}" ${!canDeleteAddr ? 'disabled title="Il doit rester au moins 1 adresse"' : 'title="Supprimer cette adresse"'}>
                       🗑 Supprimer
                     </button>
                   </div>
                 </div>
                 <div class="addr-tag-grid">
                   <label class="field-col">
-                    <span style="font-size:11.5px;color:var(--text-dim);">Nom du tag</span>
-                    <input type="text" class="glass-input mono" data-addr-field="tag" data-addr-id="${escapeHtml(a.id)}" value="${escapeHtml(a.tag)}" placeholder="adresse_${idx + 1}" />
-                  </label>
-                  <label class="field-col">
-                    <span style="font-size:11.5px;color:var(--text-dim);">Libellé</span>
+                    <span style="font-size:11.5px;color:var(--text-dim);">Nom</span>
                     <input type="text" class="glass-input" data-addr-field="label" data-addr-id="${escapeHtml(a.id)}" value="${escapeHtml(a.label)}" placeholder="Ex : Cabinet Lyon" />
                   </label>
                   <label class="field-col">
@@ -7130,9 +7126,14 @@ function bindActiveViewEvents() {
       const item = byId.get(inp.dataset.addrId);
       if (!item) return;
       const f = inp.dataset.addrField;
-      item[f] = f === 'tag' ? sanitizeAddressTagName(inp.value, item.tag) : inp.value.trim();
+      if (f === 'label' || f === 'value') {
+        item[f] = inp.value.trim();
+      }
     });
-    return Array.from(byId.values());
+    return Array.from(byId.values()).map((item, idx) => ({
+      ...item,
+      label: item.label || (idx === 0 ? 'Adresse principale' : `Adresse ${idx + 1}`)
+    }));
   };
 
   let addrSaveTimer = null;
@@ -7143,10 +7144,10 @@ function bindActiveViewEvents() {
     const nextList = dedupeAddressTags(readAddrRowsFromDom());
     nextList.forEach((a) => {
       const chip = document.querySelector(`[data-addr-chip="${a.id}"]`);
-      if (chip) chip.textContent = `📍 {{${a.tag}}}`;
+      if (chip) chip.textContent = `📍 ${a.label}`;
       if (normalizeInputs) {
-        const tagInp = document.querySelector(`[data-addr-field="tag"][data-addr-id="${a.id}"]`);
-        if (tagInp && tagInp.value !== a.tag) tagInp.value = a.tag;
+        const labelInp = document.querySelector(`[data-addr-field="label"][data-addr-id="${a.id}"]`);
+        if (labelInp && labelInp.value.trim() !== a.label) labelInp.value = a.label;
       }
     });
     const prevSerialized = JSON.stringify(getNormalizedAddressTags(app.settings));
@@ -7165,12 +7166,12 @@ function bindActiveViewEvents() {
 
   $$('[data-addr-field]').forEach((inp) => {
     inp.addEventListener('input', () => {
-      if (inp.dataset.addrField === 'tag') {
+      if (inp.dataset.addrField === 'label') {
         const id = inp.dataset.addrId;
         const current = getNormalizedAddressTags(app.settings).find((a) => a.id === id);
-        const preview = sanitizeAddressTagName(inp.value, current?.tag || 'adresse');
+        const preview = inp.value.trim() || current?.label || 'Adresse';
         const chip = document.querySelector(`[data-addr-chip="${id}"]`);
-        if (chip) chip.textContent = `📍 {{${preview}}}`;
+        if (chip) chip.textContent = `📍 ${preview}`;
       }
       scheduleAddrTagsSave();
     });
@@ -7186,6 +7187,8 @@ function bindActiveViewEvents() {
         const labelInp = document.querySelector(`[data-addr-field="label"][data-addr-id="${id}"]`);
         if (labelInp && (!labelInp.value.trim() || /^Adresse\s+\d+$/i.test(labelInp.value.trim())) && item.city) {
           labelInp.value = item.city;
+          const chip = document.querySelector(`[data-addr-chip="${id}"]`);
+          if (chip) chip.textContent = `📍 ${item.city}`;
         }
         persistAddrTags({ normalizeInputs: false });
       }
@@ -7213,7 +7216,7 @@ function bindActiveViewEvents() {
       });
       app.settings.addressTags = list;
       await saveSettings({ pushCloud: true });
-      showToast(`Tag {{${tagName}}} ajouté ✓`);
+      showToast(`Adresse ${idx} ajoutée ✓`);
       renderApp();
     };
   }
@@ -7235,14 +7238,14 @@ function bindActiveViewEvents() {
       clearTimeout(addrSaveTimer);
       const list = dedupeAddressTags(readAddrRowsFromDom());
       if (list.length <= 1) {
-        showToast("Impossible : il doit rester au moins 1 tag d'adresse.");
+        showToast('Impossible : il doit rester au moins 1 adresse.');
         return;
       }
       const remaining = list.filter((a) => a.id !== btn.dataset.addrDel);
       if (!remaining.some((a) => a.isDefault)) remaining[0].isDefault = true;
       app.settings.addressTags = remaining;
       await saveSettings({ pushCloud: true });
-      showToast("Tag d'adresse supprimé ✓");
+      showToast('Adresse supprimée ✓');
       renderApp();
     };
   });

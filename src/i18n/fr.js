@@ -123,7 +123,7 @@ export const fr = {
     custom: 'Personnalisé'
   },
   settingsMatchingTitle: 'Relances',
-  settingsMatchingSub: 'Configurez votre signature, votre indicatif pays par défaut et vos tags d’adresse utilisables dans les SMS.',
+  settingsMatchingSub: 'Configurez votre signature, votre indicatif pays par défaut et vos adresses utilisables dans les messages.',
   settingsBackupTitle: 'Stockage & Sauvegarde',
   settingsBackupSub: 'Choisissez où enregistrer automatiquement vos données (Google Drive, Microsoft OneDrive ou uniquement sur cet appareil) et gérez vos sauvegardes.',
   settingsSecurityTitle: 'Sécurité & Identité',

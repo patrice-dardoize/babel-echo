@@ -123,7 +123,7 @@ export const en = {
     custom: 'Custom'
   },
   settingsMatchingTitle: 'Reminders',
-  settingsMatchingSub: 'Configure your SMS signature, default country code, and address tags for your reminder templates.',
+  settingsMatchingSub: 'Configure your SMS signature, default country code, and addresses for your reminder messages.',
   settingsBackupTitle: 'Local Storage & Android Install',
   settingsBackupSub: 'Offline IndexedDB storage with .json backup/restore and PWA installation on Windows & Android.',
   settingsSecurityTitle: 'Security & Identity',
