@@ -3146,9 +3146,17 @@ a { color: inherit; text-decoration: none; }
   transform: scale(0.97);
 }
 .fab-action .fab-plus {
-  font-size: 20px;
-  line-height: 1;
-  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+.fab-action .fab-plus svg {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 .dest-pick-grid {
   display: grid;
@@ -3485,11 +3493,12 @@ a { color: inherit; text-decoration: none; }
     width: 52px;
     height: 52px;
     padding: 0;
+    gap: 0;
     right: 18px;
     bottom: 18px;
   }
   .fab-action .fab-label { display: none; }
-  .fab-action .fab-plus { font-size: 24px; }
+  .fab-action .fab-plus { width: 24px; height: 24px; }
   .form-grid-2 { grid-template-columns: minmax(0, 1fr); }
   .settings-grid { grid-template-columns: minmax(0, 1fr); }
   .gen-layout-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
