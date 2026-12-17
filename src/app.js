@@ -3476,6 +3476,11 @@ function renderSettingsView() {
             <button id="btn-setup-bio" type="button" class="glass-btn ${bioActive ? '' : 'glass-btn-primary'}" ${!bioAvail && !bioActive ? 'disabled' : ''}>
               👆 ${bioActive ? 'Biométrie activée ✓ (Réenregistrer)' : 'Activer la biométrie'}
             </button>
+            ${
+              bioActive
+                ? `<button id="btn-disable-bio" type="button" class="glass-btn glass-btn-danger">Désactiver la biométrie</button>`
+                : ''
+            }
           </div>
         </div>
 
@@ -3485,17 +3490,30 @@ function renderSettingsView() {
             ${hasPin ? 'Un code PIN à 4 chiffres est enregistré de façon sécurisée (chiffrée) sur cet appareil.' : 'Définissez un code PIN à 4 chiffres en complément ou alternative à la biométrie.'}
           </p>
           <div class="btn-row">
-            <button id="btn-setup-pin" type="button" class="glass-btn">
+            <button id="btn-setup-pin" type="button" class="glass-btn ${hasPin ? '' : 'glass-btn-primary'}">
               🔢 ${hasPin ? 'Modifier le code PIN' : 'Définir un code PIN'}
             </button>
             ${
-              hasPin || bioActive
-                ? `<button id="btn-test-lock" type="button" class="glass-btn">🔒 Verrouiller maintenant</button>
-                   <button id="btn-clear-security" type="button" class="glass-btn glass-btn-danger">Désactiver le verrouillage</button>`
+              hasPin
+                ? `<button id="btn-disable-pin" type="button" class="glass-btn glass-btn-danger">Supprimer le code PIN</button>`
                 : ''
             }
           </div>
         </div>
+
+        ${
+          hasPin || bioActive
+            ? `<div class="glass-card settings-subcard">
+                <div class="field-row">
+                  <div>
+                    <strong style="font-size:13.5px;">Verrouillage de l'application</strong>
+                    <p class="settings-desc" style="margin-top:2px;">Verrouillez immédiatement Babel Echo pour protéger vos rendez-vous et contacts.</p>
+                  </div>
+                  <button id="btn-test-lock" type="button" class="glass-btn">🔒 Verrouiller maintenant</button>
+                </div>
+              </div>`
+            : ''
+        }
       </section>
     `;
   } else {
@@ -7342,6 +7360,16 @@ function bindActiveViewEvents() {
     };
   }
 
+  const btnDisableBio = $('#btn-disable-bio');
+  if (btnDisableBio) {
+    btnDisableBio.onclick = async () => {
+      app.settings.webauthnCredId = null;
+      await saveSettings();
+      showToast('Biométrie désactivée');
+      renderApp();
+    };
+  }
+
   const btnPin = $('#btn-setup-pin');
   if (btnPin) {
     btnPin.onclick = async () => {
@@ -7359,14 +7387,13 @@ function bindActiveViewEvents() {
     };
   }
 
-  const btnClearSec = $('#btn-clear-security');
-  if (btnClearSec) {
-    btnClearSec.onclick = async () => {
+  const btnDisablePin = $('#btn-disable-pin');
+  if (btnDisablePin) {
+    btnDisablePin.onclick = async () => {
       app.settings.pinHash = null;
       app.settings.pinSalt = null;
-      app.settings.webauthnCredId = null;
       await saveSettings();
-      showToast('Verrouillage désactivé');
+      showToast('Code PIN supprimé');
       renderApp();
     };
   }
