@@ -3122,10 +3122,6 @@ function renderSettingsView() {
               <input id="inp-set-cc" type="text" class="glass-input mono" value="${escapeHtml(app.settings.defaultCountryCode || '+33')}" />
             </label>
           </div>
-
-          <div class="btn-row">
-            <button id="btn-save-defaults" type="button" class="glass-btn glass-btn-primary">💾 Enregistrer les préférences</button>
-          </div>
         </div>
 
         <div class="glass-card settings-subcard">
@@ -3145,7 +3141,7 @@ function renderSettingsView() {
                 (a, idx) => `
               <div class="addr-tag-row" data-addr-id="${escapeHtml(a.id)}">
                 <div class="addr-tag-top">
-                  <span class="tag-chip tag-chip-addr mono" style="cursor:default;">📍 {{${escapeHtml(a.tag)}}}</span>
+                  <span class="tag-chip tag-chip-addr mono" data-addr-chip="${escapeHtml(a.id)}" style="cursor:default;">📍 {{${escapeHtml(a.tag)}}}</span>
                   <div class="btn-row">
                     <button type="button" class="glass-btn glass-btn-sm ${a.isDefault ? 'glass-btn-active' : ''}" data-addr-default="${escapeHtml(a.id)}">
                       ${a.isDefault ? '★ Par défaut' : 'Définir par défaut'}
@@ -3172,10 +3168,6 @@ function renderSettingsView() {
               </div>`
               )
               .join('')}
-          </div>
-
-          <div class="btn-row">
-            <button id="btn-save-addr-tags" type="button" class="glass-btn glass-btn-primary">💾 Enregistrer les tags d'adresse</button>
           </div>
         </div>
       </section>
@@ -7116,7 +7108,21 @@ function bindActiveViewEvents() {
     };
   }
 
-  // Multiple Address Tags Manager (minimum 1 enforced)
+  // Multiple Address Tags Manager (minimum 1 enforced, automatic save)
+  const dedupeAddressTags = (list) => {
+    const seen = new Set();
+    return list.map((item, i) => {
+      const base = sanitizeAddressTagName(item.tag, i === 0 ? 'adresse' : `adresse_${i + 1}`);
+      let candidate = base;
+      let suffix = 2;
+      while (seen.has(candidate)) {
+        candidate = `${base}_${suffix++}`;
+      }
+      seen.add(candidate);
+      return { ...item, tag: candidate };
+    });
+  };
+
   const readAddrRowsFromDom = () => {
     const current = getNormalizedAddressTags(app.settings);
     const byId = new Map(current.map((a) => [a.id, { ...a }]));
@@ -7129,6 +7135,49 @@ function bindActiveViewEvents() {
     return Array.from(byId.values());
   };
 
+  let addrSaveTimer = null;
+  const persistAddrTags = async ({ normalizeInputs = false } = {}) => {
+    clearTimeout(addrSaveTimer);
+    addrSaveTimer = null;
+    if (!document.querySelector('[data-addr-field]')) return;
+    const nextList = dedupeAddressTags(readAddrRowsFromDom());
+    nextList.forEach((a) => {
+      const chip = document.querySelector(`[data-addr-chip="${a.id}"]`);
+      if (chip) chip.textContent = `📍 {{${a.tag}}}`;
+      if (normalizeInputs) {
+        const tagInp = document.querySelector(`[data-addr-field="tag"][data-addr-id="${a.id}"]`);
+        if (tagInp && tagInp.value !== a.tag) tagInp.value = a.tag;
+      }
+    });
+    const prevSerialized = JSON.stringify(getNormalizedAddressTags(app.settings));
+    const nextSerialized = JSON.stringify(nextList);
+    if (prevSerialized === nextSerialized) return;
+    app.settings.addressTags = nextList;
+    await saveSettings({ pushCloud: true });
+  };
+
+  const scheduleAddrTagsSave = () => {
+    clearTimeout(addrSaveTimer);
+    addrSaveTimer = setTimeout(() => {
+      persistAddrTags({ normalizeInputs: false });
+    }, 450);
+  };
+
+  $$('[data-addr-field]').forEach((inp) => {
+    inp.addEventListener('input', () => {
+      if (inp.dataset.addrField === 'tag') {
+        const id = inp.dataset.addrId;
+        const current = getNormalizedAddressTags(app.settings).find((a) => a.id === id);
+        const preview = sanitizeAddressTagName(inp.value, current?.tag || 'adresse');
+        const chip = document.querySelector(`[data-addr-chip="${id}"]`);
+        if (chip) chip.textContent = `📍 {{${preview}}}`;
+      }
+      scheduleAddrTagsSave();
+    });
+    inp.addEventListener('change', () => persistAddrTags({ normalizeInputs: true }));
+    inp.addEventListener('blur', () => persistAddrTags({ normalizeInputs: true }));
+  });
+
   // Attach IGN Géoplateforme + Photon address autocomplete to every address tag value field
   $$('[data-addr-field="value"]').forEach((inp) => {
     attachAddressAutocomplete(inp, {
@@ -7138,6 +7187,7 @@ function bindActiveViewEvents() {
         if (labelInp && (!labelInp.value.trim() || /^Adresse\s+\d+$/i.test(labelInp.value.trim())) && item.city) {
           labelInp.value = item.city;
         }
+        persistAddrTags({ normalizeInputs: false });
       }
     });
   });
@@ -7145,7 +7195,8 @@ function bindActiveViewEvents() {
   const btnAddAddrTag = $('#btn-add-addr-tag');
   if (btnAddAddrTag) {
     btnAddAddrTag.onclick = async () => {
-      const list = readAddrRowsFromDom();
+      clearTimeout(addrSaveTimer);
+      const list = dedupeAddressTags(readAddrRowsFromDom());
       const used = new Set(list.map((a) => a.tag));
       let idx = list.length + 1;
       let tagName = `adresse_${idx}`;
@@ -7169,8 +7220,9 @@ function bindActiveViewEvents() {
 
   $$('[data-addr-default]').forEach((btn) => {
     btn.onclick = async () => {
+      clearTimeout(addrSaveTimer);
       const targetId = btn.dataset.addrDefault;
-      const list = readAddrRowsFromDom().map((a) => ({ ...a, isDefault: a.id === targetId }));
+      const list = dedupeAddressTags(readAddrRowsFromDom()).map((a) => ({ ...a, isDefault: a.id === targetId }));
       app.settings.addressTags = list;
       await saveSettings({ pushCloud: true });
       showToast('Adresse par défaut mise à jour ✓');
@@ -7180,7 +7232,8 @@ function bindActiveViewEvents() {
 
   $$('[data-addr-del]').forEach((btn) => {
     btn.onclick = async () => {
-      const list = readAddrRowsFromDom();
+      clearTimeout(addrSaveTimer);
+      const list = dedupeAddressTags(readAddrRowsFromDom());
       if (list.length <= 1) {
         showToast("Impossible : il doit rester au moins 1 tag d'adresse.");
         return;
@@ -7193,29 +7246,6 @@ function bindActiveViewEvents() {
       renderApp();
     };
   });
-
-  const btnSaveAddrTags = $('#btn-save-addr-tags');
-  if (btnSaveAddrTags) {
-    btnSaveAddrTags.onclick = async () => {
-      const list = readAddrRowsFromDom();
-      // Deduplicate any accidentally identical tag names
-      const seen = new Set();
-      for (let i = 0; i < list.length; i++) {
-        let base = sanitizeAddressTagName(list[i].tag, i === 0 ? 'adresse' : `adresse_${i + 1}`);
-        let candidate = base;
-        let suffix = 2;
-        while (seen.has(candidate)) {
-          candidate = `${base}_${suffix++}`;
-        }
-        seen.add(candidate);
-        list[i].tag = candidate;
-      }
-      app.settings.addressTags = list;
-      await saveSettings({ pushCloud: true });
-      showToast("Tags d'adresse enregistrés ✓");
-      renderApp();
-    };
-  }
 
   const toggleDemoBtn = $('#btn-toggle-demo');
   if (toggleDemoBtn) {
@@ -7352,16 +7382,41 @@ function bindActiveViewEvents() {
     };
   }
 
-  const btnSaveDefaults = $('#btn-save-defaults');
-  if (btnSaveDefaults) {
-    btnSaveDefaults.onclick = async () => {
-      app.settings.signature = $('#inp-set-signature').value.trim();
-      app.settings.defaultCountryCode = $('#inp-set-cc').value.trim() || '+33';
+  const inpSetSig = $('#inp-set-signature');
+  const inpSetCc = $('#inp-set-cc');
+  if (inpSetSig || inpSetCc) {
+    let defaultsSaveTimer = null;
+    const persistMatchingDefaults = async ({ normalizeInputs = false } = {}) => {
+      clearTimeout(defaultsSaveTimer);
+      defaultsSaveTimer = null;
+      const nextSig = (inpSetSig?.value ?? app.settings.signature ?? '').trim();
+      const rawCc = (inpSetCc?.value ?? app.settings.defaultCountryCode ?? '+33').trim();
+      const nextCc = rawCc || '+33';
+      if (normalizeInputs) {
+        if (inpSetSig && inpSetSig.value !== nextSig) inpSetSig.value = nextSig;
+        if (inpSetCc && inpSetCc.value !== nextCc) inpSetCc.value = nextCc;
+      }
+      if (
+        nextSig === (app.settings.signature || '') &&
+        nextCc === (app.settings.defaultCountryCode || '+33')
+      ) {
+        return;
+      }
+      app.settings.signature = nextSig;
+      app.settings.defaultCountryCode = nextCc;
       await saveSettings({ pushCloud: true });
-      await saveStore();
-      showToast('Préférences enregistrées ✓');
-      renderApp();
     };
+    const scheduleMatchingDefaultsSave = () => {
+      clearTimeout(defaultsSaveTimer);
+      defaultsSaveTimer = setTimeout(() => {
+        persistMatchingDefaults({ normalizeInputs: false });
+      }, 450);
+    };
+    [inpSetSig, inpSetCc].filter(Boolean).forEach((inp) => {
+      inp.addEventListener('input', scheduleMatchingDefaultsSave);
+      inp.addEventListener('change', () => persistMatchingDefaults({ normalizeInputs: true }));
+      inp.addEventListener('blur', () => persistMatchingDefaults({ normalizeInputs: true }));
+    });
   }
 
   const btnBio = $('#btn-setup-bio');
