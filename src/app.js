@@ -174,6 +174,12 @@ const app = {
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
+function scrollAppToTop() {
+  const body = $('#app-body');
+  if (body) body.scrollTop = 0;
+  window.scrollTo({ top: 0, behavior: 'instant' });
+}
+
 /* -------------------- Persistence & Multi-Cloud Auto-Save -------------------- */
 
 function getActiveCloudProvider() {
@@ -448,6 +454,7 @@ function applyThemeAndAppearance() {
 
   // Interface zoom (85%..120%)
   const zoom = Math.max(85, Math.min(120, Number(app.settings.uiZoom) || 100));
+  root.style.setProperty('--ui-zoom-scale', String(zoom / 100));
   const container = $('#app-container');
   if (container) container.style.zoom = `${zoom}%`;
 
@@ -1595,6 +1602,7 @@ function renderShellChrome() {
       app.nav = btn.dataset.nav;
       app.openDropdown = null;
       renderApp();
+      scrollAppToTop();
     };
   });
 
@@ -1614,6 +1622,7 @@ function renderShellChrome() {
         });
       }
       renderApp();
+      scrollAppToTop();
     };
   });
 
@@ -6187,7 +6196,7 @@ function bindActiveViewEvents() {
         isDefault: Boolean(tpl.isDefault)
       };
       renderApp();
-      window.scrollTo({ top: 0, behavior: 'instant' });
+      scrollAppToTop();
     };
   });
 
@@ -7520,7 +7529,7 @@ function bindGlobalEvents() {
         isDefault: false
       };
       renderApp();
-      window.scrollTo({ top: 0, behavior: 'instant' });
+      scrollAppToTop();
       $('#inp-tpl-name')?.focus();
     };
   }
@@ -7599,7 +7608,7 @@ function bindGlobalEvents() {
       navHistory.lastRouteKey = nextRouteKey;
       renderApp();
       if (nextRouteKey !== prevRouteKey) {
-        window.scrollTo({ top: 0, behavior: 'instant' });
+        scrollAppToTop();
       }
       navHistory.applyingPopState = false;
       return;
@@ -7611,7 +7620,7 @@ function bindGlobalEvents() {
       app.nav = 'relances';
       navHistory.lastRouteKey = getCurrentRouteKey();
       renderApp();
-      window.scrollTo({ top: 0, behavior: 'instant' });
+      scrollAppToTop();
       navHistory.applyingPopState = false;
     }
   });
