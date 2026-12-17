@@ -992,6 +992,30 @@ function buildFallbackAvatarSvg(nameOrEmail = '', { from = '#0284c7', to = '#10b
   </svg>`;
 }
 
+function getAccountsHeaderBadge() {
+  const session = getGoogleSession();
+  const odProv = getStorageProvider('oneDrive');
+  const odConnected = Boolean(odProv?.isConnected());
+  const cls = session.connected ? 'sent' : odConnected ? 'prepared' : 'warn';
+  const label =
+    session.connected && odConnected
+      ? '● Google & OneDrive'
+      : session.connected
+        ? '● Connecté'
+        : odConnected
+          ? '● OneDrive actif'
+          : '○ Aucun compte';
+  return { cls, label };
+}
+
+function getSecurityHeaderBadge() {
+  const active = Boolean(app.settings.webauthnCredId) || Boolean(app.settings.pinHash);
+  return {
+    cls: active ? 'sent' : 'warn',
+    label: active ? 'Protection active' : 'Non configurée'
+  };
+}
+
 function renderShellChrome() {
   $('#brand-title').textContent = t('appTitle');
   $('#brand-subtitle').textContent = t('appSubtitle');
@@ -1197,11 +1221,24 @@ function renderShellChrome() {
     mobWrap.classList.toggle('hidden', isMobMenuOpen);
     const isRelancesMobile = isMobileViewport() && app.nav === 'relances';
     const isContactsMobile = isMobileViewport() && app.nav === 'contacts';
+    const mobSettingsBadge =
+      isMobileViewport() && app.nav === 'settings'
+        ? app.settingsTab === 'google'
+          ? getAccountsHeaderBadge()
+          : app.settingsTab === 'security'
+            ? getSecurityHeaderBadge()
+            : null
+        : null;
     let mobileHeaderInnerHtml = `
-      <div style="display:flex;align-items:center;gap:10px;min-width:0;flex-shrink:0;">
+      <div style="display:flex;align-items:center;gap:10px;min-width:0;${mobSettingsBadge ? 'flex:1 1 auto;' : 'flex-shrink:0;'}">
         <span class="nav-icon">${curIcon}</span>
         <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(curLabel)}</span>
       </div>
+      ${
+        mobSettingsBadge
+          ? `<span class="state-badge mob-hdr-status-badge ${mobSettingsBadge.cls}">${escapeHtml(mobSettingsBadge.label)}</span>`
+          : ''
+      }
     `;
 
     if (isRelancesMobile && app.mobRelanceSearchOpen) {
@@ -2663,15 +2700,7 @@ function renderSettingsView() {
     const isGoogleDriveActive = activeStorageId === 'googleDrive';
     const isOneDriveActive = activeStorageId === 'oneDrive';
     const hasOdClientId = Boolean((app.settings.oneDriveClientId || APP_CONFIG.oneDriveClientId || '').trim());
-    const headerBadgeClass = session.connected ? 'sent' : odConnected ? 'prepared' : 'warn';
-    const headerBadgeLabel =
-      session.connected && odConnected
-        ? '● Google & OneDrive'
-        : session.connected
-          ? '● Connecté'
-          : odConnected
-            ? '● OneDrive actif'
-            : '○ Aucun compte';
+    const accBadge = getAccountsHeaderBadge();
 
     body = `
       <section class="settings-screen">
@@ -2680,8 +2709,8 @@ function renderSettingsView() {
             <h2 class="panel-title">☁️ ${escapeHtml(t('settingsGoogleTitle'))}</h2>
             <p class="panel-sub">${escapeHtml(t('settingsGoogleSub'))}</p>
           </div>
-          <span class="state-badge ${headerBadgeClass}">
-            ${headerBadgeLabel}
+          <span class="state-badge hide-mobile ${accBadge.cls}">
+            ${escapeHtml(accBadge.label)}
           </span>
         </div>
 
@@ -3425,6 +3454,7 @@ function renderSettingsView() {
     const bioAvail = isWebAuthnSupported();
     const bioActive = Boolean(app.settings.webauthnCredId);
     const hasPin = Boolean(app.settings.pinHash);
+    const secBadge = getSecurityHeaderBadge();
     body = `
       <section class="settings-screen">
         <div class="panel-header">
@@ -3432,8 +3462,8 @@ function renderSettingsView() {
             <h2 class="panel-title">🛡 ${escapeHtml(t('settingsSecurityTitle'))}</h2>
             <p class="panel-sub">${escapeHtml(t('settingsSecuritySub'))}</p>
           </div>
-          <span class="state-badge ${bioActive || hasPin ? 'sent' : 'warn'}">
-            ${bioActive || hasPin ? 'Protection active' : 'Non configurée'}
+          <span class="state-badge hide-mobile ${secBadge.cls}">
+            ${escapeHtml(secBadge.label)}
           </span>
         </div>
 

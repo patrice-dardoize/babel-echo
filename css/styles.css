@@ -3369,6 +3369,13 @@ a { color: inherit; text-decoration: none; }
     padding: 0;
     justify-content: center;
   }
+  .mob-hdr-status-badge {
+    padding: 3px 9px !important;
+    font-size: 11px !important;
+    line-height: 1.25;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
   .mob-hdr-filter-pill {
     border-radius: 9999px;
     padding: 0 8px 0 10px;
