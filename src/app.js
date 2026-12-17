@@ -177,6 +177,8 @@ const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 function scrollAppToTop() {
   const body = $('#app-body');
   if (body) body.scrollTop = 0;
+  const pane = document.querySelector('.view-scroll-pane, .settings-screen');
+  if (pane) pane.scrollTop = 0;
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
@@ -1744,7 +1746,8 @@ function renderRelancesView() {
     ${topControlsHtml}
 
     <!-- Reminder Cards / List -->
-    <div class="relances-grid-${viewMode}">
+    <div class="view-scroll-pane">
+      <div class="relances-grid-${viewMode}">
       ${
         !filtered.length
           ? `<div class="glass-panel" style="padding:36px;text-align:center;color:var(--text-muted);display:flex;flex-direction:column;align-items:center;gap:10px;">
@@ -1879,6 +1882,7 @@ function renderRelancesView() {
               })
               .join('')
       }
+      </div>
     </div>
   `;
 }
@@ -1958,7 +1962,8 @@ function renderAgendaView() {
   }
 
   return `
-    <div class="has-fab-space">
+    <div class="view-scroll-pane">
+      <div class="has-fab-space">
       ${
         !groups.size
           ? `<div class="glass-panel" style="padding:34px;text-align:center;color:var(--text-muted);">${t('noAppointments')}</div>`
@@ -2077,6 +2082,7 @@ function renderAgendaView() {
               )
               .join('')
       }
+      </div>
     </div>
   `;
 }
@@ -2311,7 +2317,8 @@ function renderContactsView() {
   return `
     ${desktopToolbarHtml}
 
-    <div class="contacts-grid-${app.settings.viewMode || 'cards'} has-fab-space">
+    <div class="view-scroll-pane">
+      <div class="contacts-grid-${app.settings.viewMode || 'cards'} has-fab-space">
       ${
         !filtered.length
           ? `<div class="glass-panel" style="padding:32px;text-align:center;color:var(--text-muted);grid-column:1/-1;display:flex;flex-direction:column;align-items:center;gap:10px;">
@@ -2415,6 +2422,7 @@ function renderContactsView() {
               })
               .join('')
       }
+      </div>
     </div>
   `;
 }
@@ -2562,7 +2570,8 @@ function renderTemplatesView() {
       : '';
 
     return `
-      <section class="glass-panel tpl-editor-panel">
+      <div class="view-scroll-pane">
+        <section class="glass-panel tpl-editor-panel">
         <div class="tpl-editor-head">
           ${
             isMob
@@ -2612,14 +2621,16 @@ function renderTemplatesView() {
             <button id="btn-save-template" type="button" class="glass-btn glass-btn-sm glass-btn-primary">${isCreate ? '✓ Créer le message' : `💾 ${escapeHtml(t('save'))}`}</button>
           </div>
         </div>
-      </section>
+        </section>
+      </div>
     `;
   }
 
   const viewMode = app.settings.viewMode || 'cards';
 
   return `
-    <div class="templates-grid-${viewMode} has-fab-space">
+    <div class="view-scroll-pane">
+      <div class="templates-grid-${viewMode} has-fab-space">
       ${templates
         .map((tpl) => {
           const plain = renderTemplateText(tpl.body || '', sampleEvent, sampleContact, app.settings, {
@@ -2680,6 +2691,7 @@ function renderTemplatesView() {
           `;
         })
         .join('')}
+      </div>
     </div>
   `;
 }
