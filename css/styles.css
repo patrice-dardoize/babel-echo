@@ -2308,6 +2308,9 @@ a { color: inherit; text-decoration: none; }
   -webkit-backdrop-filter: blur(14px) saturate(140%);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
 }
+.panel-title + .panel-sub {
+  margin-top: 6px;
+}
 :root[data-theme="light"] .panel-sub {
   color: #0f172a;
   background: rgba(255, 255, 255, 0.86);
@@ -3659,10 +3662,10 @@ a { color: inherit; text-decoration: none; }
   .tpl-editor-panel { padding: 14px; }
   .templates-layout > section { padding: 14px !important; }
   .settings-screen { height: auto; overflow: visible; padding: 2px 0; margin: 0; }
-  .settings-screen > .panel-header .panel-title { display: none; }
+  .settings-screen .panel-title { display: none; }
   .settings-screen > .panel-header .panel-header-top:not(:has(button)) { display: none; }
-  .settings-screen > .panel-header .panel-sub { margin-top: 0; }
-  .settings-screen > .panel-header:not(:has(.panel-sub)):not(:has(button)) { display: none; }
+  .settings-screen .panel-sub { margin-top: 0; }
+  .settings-screen > div:first-child:not(:has(.panel-sub)):not(:has(button)) { display: none; }
   .wallpaper-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .search-input { min-width: 0; width: 100%; }
   .clearable-input-wrap.is-search-wrap { min-width: 0; width: 100%; }
