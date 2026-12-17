@@ -1236,6 +1236,7 @@ function renderShellChrome() {
               aria-expanded="${isRelFilterDdOpen ? 'true' : 'false'}"
               title="${escapeHtml(relFilterTitle)}"
             >
+              <span style="flex-shrink:0;line-height:1;" aria-hidden="true">${activeRelOpt.ico}</span>
               <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(activeRelOpt.label)}</span>
               <span class="mob-hdr-pill-count">${activeRelOpt.count}</span>
               <span style="opacity:0.75;flex-shrink:0;font-size:10px;" aria-hidden="true">▾</span>
