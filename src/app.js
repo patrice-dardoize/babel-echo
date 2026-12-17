@@ -2705,13 +2705,13 @@ function renderSettingsView() {
     body = `
       <section class="settings-screen">
         <div class="panel-header">
-          <div>
+          <div class="panel-header-top">
             <h2 class="panel-title">☁️ ${escapeHtml(t('settingsGoogleTitle'))}</h2>
-            <p class="panel-sub">${escapeHtml(t('settingsGoogleSub'))}</p>
+            <span class="state-badge hide-mobile ${accBadge.cls}">
+              ${escapeHtml(accBadge.label)}
+            </span>
           </div>
-          <span class="state-badge hide-mobile ${accBadge.cls}">
-            ${escapeHtml(accBadge.label)}
-          </span>
+          <p class="panel-sub">${escapeHtml(t('settingsGoogleSub'))}</p>
         </div>
 
         <!-- Google Account Card -->
@@ -3458,13 +3458,13 @@ function renderSettingsView() {
     body = `
       <section class="settings-screen">
         <div class="panel-header">
-          <div>
+          <div class="panel-header-top">
             <h2 class="panel-title">🛡 ${escapeHtml(t('settingsSecurityTitle'))}</h2>
-            <p class="panel-sub">${escapeHtml(t('settingsSecuritySub'))}</p>
+            <span class="state-badge hide-mobile ${secBadge.cls}">
+              ${escapeHtml(secBadge.label)}
+            </span>
           </div>
-          <span class="state-badge hide-mobile ${secBadge.cls}">
-            ${escapeHtml(secBadge.label)}
-          </span>
+          <p class="panel-sub">${escapeHtml(t('settingsSecuritySub'))}</p>
         </div>
 
         <div class="glass-card settings-subcard">
@@ -3504,11 +3504,11 @@ function renderSettingsView() {
     body = `
       <section class="settings-screen">
         <div class="panel-header">
-          <div>
+          <div class="panel-header-top">
             <h2 class="panel-title">ℹ ${escapeHtml(t('settingsAboutTitle'))}</h2>
-            <p class="panel-sub">${escapeHtml(t('settingsAboutSub'))}</p>
+            <button id="btn-copy-diag" type="button" class="glass-btn glass-btn-sm">📋 Copier diagnostic</button>
           </div>
-          <button id="btn-copy-diag" type="button" class="glass-btn glass-btn-sm">📋 Copier diagnostic</button>
+          <p class="panel-sub">${escapeHtml(t('settingsAboutSub'))}</p>
         </div>
 
         <div class="glass-card settings-subcard" style="gap:0;">
