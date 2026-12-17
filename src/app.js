@@ -1238,16 +1238,18 @@ function renderShellChrome() {
             ? getSecurityHeaderBadge()
             : null
         : null;
+    const isAboutMobile = isMobileViewport() && app.nav === 'settings' && app.settingsTab === 'about';
+    const mobHeaderRightHtml = mobSettingsBadge
+      ? `<span class="state-badge mob-hdr-status-badge ${mobSettingsBadge.cls}">${escapeHtml(mobSettingsBadge.label)}</span>`
+      : isAboutMobile
+        ? `<button id="btn-copy-diag" type="button" class="glass-btn mob-hdr-btn" style="flex-shrink:0;" title="Copier diagnostic">📋 Copier</button>`
+        : '';
     let mobileHeaderInnerHtml = `
-      <div style="display:flex;align-items:center;gap:10px;min-width:0;${mobSettingsBadge ? 'flex:1 1 auto;' : 'flex-shrink:0;'}">
+      <div style="display:flex;align-items:center;gap:10px;min-width:0;${mobHeaderRightHtml ? 'flex:1 1 auto;' : 'flex-shrink:0;'}">
         <span class="nav-icon">${curIcon}</span>
         <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(curLabel)}</span>
       </div>
-      ${
-        mobSettingsBadge
-          ? `<span class="state-badge mob-hdr-status-badge ${mobSettingsBadge.cls}">${escapeHtml(mobSettingsBadge.label)}</span>`
-          : ''
-      }
+      ${mobHeaderRightHtml}
     `;
 
     if (isRelancesMobile && app.mobRelanceSearchOpen) {
@@ -3545,7 +3547,7 @@ function renderSettingsView() {
         <div class="panel-header">
           <div class="panel-header-top">
             <h2 class="panel-title">ℹ ${escapeHtml(t('settingsAboutTitle'))}</h2>
-            <button id="btn-copy-diag" type="button" class="glass-btn glass-btn-sm">📋 Copier diagnostic</button>
+            ${isMobileViewport() ? '' : '<button id="btn-copy-diag" type="button" class="glass-btn glass-btn-sm">📋 Copier diagnostic</button>'}
           </div>
           <p class="panel-sub">${escapeHtml(t('settingsAboutSub'))}</p>
         </div>
