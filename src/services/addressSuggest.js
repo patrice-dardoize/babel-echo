@@ -5,12 +5,15 @@
  */
 
 const IGN_SEARCH_URL = 'https://data.geopf.fr/geocodage/search';
+const IGN_REVERSE_URL = 'https://data.geopf.fr/geocodage/reverse';
 const PHOTON_SEARCH_URL = 'https://photon.komoot.io/api/';
+const PHOTON_REVERSE_URL = 'https://photon.komoot.io/reverse';
 const queryCache = new Map();
 let activeMenuEl = null;
 
 function formatPhotonFeature(feat) {
   const p = feat?.properties || {};
+  const coords = Array.isArray(feat?.geometry?.coordinates) ? feat.geometry.coordinates : null;
   const streetLine = [p.housenumber, p.street].filter(Boolean).join(' ').trim();
   const mainPart = p.name && p.name !== streetLine ? p.name : '';
   const cityPart = [p.postcode, p.city || p.town || p.village || p.municipality]
@@ -31,8 +34,10 @@ function formatPhotonFeature(feat) {
   return {
     label,
     context,
-    city: p.city || p.town || p.village || '',
-    source: 'OSM'
+    city: p.city || p.town || p.village || p.municipality || '',
+    source: 'OSM',
+    lon: coords ? Number(coords[0]) : null,
+    lat: coords ? Number(coords[1]) : null
   };
 }
 
@@ -56,6 +61,7 @@ export async function searchAddresses(query, { limit = 6, signal } = {}) {
       const data = await res.json();
       for (const feat of data.features || []) {
         const props = feat?.properties || {};
+        const coords = Array.isArray(feat?.geometry?.coordinates) ? feat.geometry.coordinates : null;
         const label = String(props.label || '').trim();
         if (!label) continue;
         const norm = label.toLowerCase();
@@ -65,7 +71,9 @@ export async function searchAddresses(query, { limit = 6, signal } = {}) {
           label,
           context: String(props.context || props.city || '').trim(),
           city: String(props.city || '').trim(),
-          source: 'IGN'
+          source: 'IGN',
+          lon: coords ? Number(coords[0]) : null,
+          lat: coords ? Number(coords[1]) : null
         });
       }
     }
@@ -101,6 +109,78 @@ export async function searchAddresses(query, { limit = 6, signal } = {}) {
   }
   queryCache.set(cacheKey, results);
   return results;
+}
+
+export async function geocodeAddress(query, { signal } = {}) {
+  const results = await searchAddresses(query, { limit: 1, signal });
+  const first = results[0];
+  if (first && Number.isFinite(first.lat) && Number.isFinite(first.lon)) {
+    return first;
+  }
+  return null;
+}
+
+export async function reverseGeocode(lat, lon, { signal } = {}) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  if (!navigator.onLine) {
+    return {
+      label: `${lat.toFixed(5)}, ${lon.toFixed(5)}`,
+      context: 'Hors ligne',
+      city: '',
+      source: 'GPS',
+      lat,
+      lon
+    };
+  }
+
+  // 1. Primary (France): IGN Géoplateforme BAN reverse geocoding
+  try {
+    const url = `${IGN_REVERSE_URL}?lon=${encodeURIComponent(lon)}&lat=${encodeURIComponent(lat)}&limit=1`;
+    const res = await fetch(url, { signal });
+    if (res.ok) {
+      const data = await res.json();
+      const feat = (data.features || [])[0];
+      const props = feat?.properties || {};
+      const label = String(props.label || '').trim();
+      if (label) {
+        return {
+          label,
+          context: String(props.context || props.city || '').trim(),
+          city: String(props.city || '').trim(),
+          source: 'IGN',
+          lat,
+          lon
+        };
+      }
+    }
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+  }
+
+  // 2. Fallback (International): Photon / OpenStreetMap reverse geocoding
+  try {
+    const url = `${PHOTON_REVERSE_URL}?lon=${encodeURIComponent(lon)}&lat=${encodeURIComponent(lat)}&lang=fr`;
+    const res = await fetch(url, { signal });
+    if (res.ok) {
+      const data = await res.json();
+      const feat = (data.features || [])[0];
+      const item = feat ? formatPhotonFeature(feat) : null;
+      if (item) {
+        return { ...item, lat, lon };
+      }
+    }
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+  }
+
+  return {
+    label: `${lat.toFixed(5)}, ${lon.toFixed(5)}`,
+    context: 'Coordonnées GPS',
+    city: '',
+    source: 'GPS',
+    lat,
+    lon
+  };
 }
 
 export function closeAddressAutocomplete() {

@@ -66,6 +66,7 @@ import {
   attachAddressAutocomplete,
   closeAddressAutocomplete
 } from './services/addressSuggest.js';
+import { mountAddressMapPicker } from './services/mapPicker.js';
 import {
   getStorageProvider,
   listStorageProviders,
@@ -3158,7 +3159,17 @@ function renderSettingsView() {
                   </label>
                   <label class="field-col">
                     <span style="font-size:11.5px;color:var(--text-dim);">Adresse complète</span>
-                    <input type="text" class="glass-input" data-addr-field="value" data-addr-id="${escapeHtml(a.id)}" value="${escapeHtml(a.value)}" placeholder="Ex : 14 rue des Lilas, 69003 Lyon" />
+                    <div class="addr-value-row">
+                      <input type="text" class="glass-input" data-addr-field="value" data-addr-id="${escapeHtml(a.id)}" value="${escapeHtml(a.value)}" placeholder="Ex : 14 rue des Lilas, 69003 Lyon" />
+                      <button type="button" class="glass-btn addr-map-btn" data-addr-map="${escapeHtml(a.id)}" title="Choisir sur la carte">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/>
+                          <line x1="8" y1="2" x2="8" y2="18"/>
+                          <line x1="16" y1="6" x2="16" y2="22"/>
+                        </svg>
+                        <span>Carte</span>
+                      </button>
+                    </div>
                   </label>
                 </div>
               </div>`
@@ -3698,12 +3709,22 @@ function syncBrowserHistory() {
 
 /* -------------------- Modals -------------------- */
 
-function openModal(html, { wide = false, cloud = false } = {}) {
+let activeModalOnClose = null;
+
+function openModal(html, { wide = false, cloud = false, fullMap = false, onClose = null } = {}) {
+  if (typeof activeModalOnClose === 'function') {
+    const prevCleanup = activeModalOnClose;
+    activeModalOnClose = null;
+    try { prevCleanup(); } catch {}
+  }
+  activeModalOnClose = typeof onClose === 'function' ? onClose : null;
   const backdrop = $('#modal-backdrop');
   const wasHidden = backdrop.classList.contains('hidden');
   const card = $('#modal-card');
+  backdrop.classList.toggle('modal-backdrop-map', Boolean(fullMap));
   card.classList.toggle('modal-card-wide', Boolean(wide));
   card.classList.toggle('modal-card-cloud', Boolean(cloud));
+  card.classList.toggle('modal-card-map', Boolean(fullMap));
   card.innerHTML = html;
   backdrop.classList.remove('hidden');
   enhanceClearableInputs(card);
@@ -3719,10 +3740,17 @@ function openModal(html, { wide = false, cloud = false } = {}) {
 
 function closeModal({ fromPopState = false } = {}) {
   if (app.modalLocked) return;
+  if (typeof activeModalOnClose === 'function') {
+    const cleanup = activeModalOnClose;
+    activeModalOnClose = null;
+    try { cleanup(); } catch {}
+  }
   closeAddressAutocomplete();
-  $('#modal-backdrop').classList.add('hidden');
+  const backdrop = $('#modal-backdrop');
+  backdrop.classList.add('hidden');
+  backdrop.classList.remove('modal-backdrop-map');
   const card = $('#modal-card');
-  card.classList.remove('modal-card-wide', 'modal-card-cloud');
+  card.classList.remove('modal-card-wide', 'modal-card-cloud', 'modal-card-map');
   card.innerHTML = '';
   if (navHistory.modalPushed) {
     navHistory.modalPushed = false;
@@ -3735,6 +3763,170 @@ function closeModal({ fromPopState = false } = {}) {
       }
     }
   }
+}
+
+function openAddressMapModal({ initialAddress = '', onValidate } = {}) {
+  if (!navigator.onLine) {
+    showToast('Connexion Internet requise pour afficher la carte.');
+    return;
+  }
+
+  let picker = null;
+  let selectedItem = null;
+  let closed = false;
+
+  const html = `
+    <div class="map-modal-head">
+      <div>
+        <h3 style="margin:0;font-size:16px;">🗺️ Choisir une adresse sur la carte</h3>
+        <p style="margin:2px 0 0;font-size:12px;color:var(--text-dim);">
+          Cliquez sur la carte ou déplacez le repère pour sélectionner l'adresse exacte.
+        </p>
+      </div>
+      <button id="btn-map-close" type="button" class="glass-btn glass-btn-sm" aria-label="Fermer">✕</button>
+    </div>
+
+    <div class="map-search-row">
+      <input id="inp-map-search" type="text" class="glass-input" value="${escapeHtml(initialAddress)}" placeholder="Rechercher une ville, une rue ou un lieu…" />
+      <button id="btn-map-locate" type="button" class="glass-btn" title="Centrer sur ma position actuelle">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>
+          <circle cx="12" cy="12" r="7"/>
+        </svg>
+        <span class="hide-mobile">Ma position</span>
+      </button>
+    </div>
+
+    <div class="map-canvas-wrap">
+      <div id="be-address-map" class="map-canvas"></div>
+      <div id="map-loading-overlay" class="map-loading-overlay">Chargement de la carte…</div>
+      <div id="map-hint-pill" class="map-hint-pill hidden">Cliquez sur la carte pour placer le repère</div>
+    </div>
+
+    <div class="map-modal-footer">
+      <div class="map-selected-preview">
+        <div class="map-selected-label" id="map-selected-text">Cliquez sur la carte pour sélectionner une adresse</div>
+        <div class="map-selected-meta" id="map-selected-meta"></div>
+      </div>
+      <div class="map-modal-actions">
+        <button id="btn-map-cancel" type="button" class="glass-btn">Annuler</button>
+        <button id="btn-map-validate" type="button" class="glass-btn glass-btn-primary" disabled>✓ Valider</button>
+      </div>
+    </div>
+  `;
+
+  openModal(html, {
+    fullMap: true,
+    onClose: () => {
+      closed = true;
+      if (picker) {
+        picker.destroy();
+        picker = null;
+      }
+    }
+  });
+
+  const mapEl = $('#be-address-map');
+  const loadingOverlay = $('#map-loading-overlay');
+  const hintPill = $('#map-hint-pill');
+  const selectedTextEl = $('#map-selected-text');
+  const selectedMetaEl = $('#map-selected-meta');
+  const validateBtn = $('#btn-map-validate');
+  const searchInp = $('#inp-map-search');
+  const locateBtn = $('#btn-map-locate');
+
+  const updateSelectionUi = (item) => {
+    selectedItem = item;
+    if (!item || !item.label) {
+      if (selectedTextEl) selectedTextEl.textContent = 'Cliquez sur la carte pour sélectionner une adresse';
+      if (selectedMetaEl) selectedMetaEl.textContent = '';
+      if (validateBtn) validateBtn.disabled = true;
+      return;
+    }
+    if (hintPill) hintPill.classList.add('hidden');
+    if (selectedTextEl) selectedTextEl.textContent = `📍 ${item.label}`;
+    if (selectedMetaEl) {
+      const parts = [item.context, item.source ? `Source : ${item.source}` : ''].filter(Boolean);
+      selectedMetaEl.textContent = parts.join(' · ');
+    }
+    if (validateBtn) validateBtn.disabled = false;
+  };
+
+  $('#btn-map-close').onclick = () => closeModal();
+  $('#btn-map-cancel').onclick = () => closeModal();
+  validateBtn.onclick = () => {
+    if (!selectedItem?.label) return;
+    const chosen = { ...selectedItem };
+    closeModal();
+    if (typeof onValidate === 'function') onValidate(chosen);
+  };
+
+  if (searchInp) {
+    attachAddressAutocomplete(searchInp, {
+      onSelect: (item) => {
+        if (picker && Number.isFinite(item.lat) && Number.isFinite(item.lon)) {
+          picker.focusCoordinates(item.lat, item.lon, { zoom: 16, prefilled: item });
+        } else if (picker && item.label) {
+          picker.focusAddress(item.label);
+        }
+      }
+    });
+    searchInp.addEventListener('keydown', async (e) => {
+      if (e.key !== 'Enter') return;
+      if (document.querySelector('.addr-suggest-menu')) return;
+      e.preventDefault();
+      const q = searchInp.value.trim();
+      if (!q || !picker) return;
+      const ok = await picker.focusAddress(q);
+      if (!ok) showToast('Adresse introuvable sur la carte.');
+    });
+  }
+
+  if (locateBtn) {
+    locateBtn.onclick = async () => {
+      if (!picker) return;
+      locateBtn.disabled = true;
+      try {
+        await picker.locateMe();
+      } catch (err) {
+        showToast(err?.message || 'Position actuelle indisponible.');
+      } finally {
+        if (!closed) locateBtn.disabled = false;
+      }
+    };
+  }
+
+  mountAddressMapPicker({
+    containerEl: mapEl,
+    initialAddress,
+    onLoadingChange: (isLoading) => {
+      if (closed) return;
+      if (isLoading && selectedTextEl) {
+        selectedTextEl.textContent = 'Recherche de l’adresse…';
+        if (selectedMetaEl) selectedMetaEl.textContent = '';
+      }
+    },
+    onSelectionChange: (item) => {
+      if (closed) return;
+      updateSelectionUi(item);
+    }
+  })
+    .then((ctrl) => {
+      if (closed) {
+        ctrl.destroy();
+        return;
+      }
+      picker = ctrl;
+      if (loadingOverlay) loadingOverlay.classList.add('hidden');
+      if (!selectedItem && hintPill) hintPill.classList.remove('hidden');
+    })
+    .catch((err) => {
+      if (closed) return;
+      if (loadingOverlay) {
+        loadingOverlay.textContent = `Impossible de charger la carte (${err?.message || 'erreur réseau'}).`;
+      }
+    });
 }
 
 function sleepMs(ms) {
@@ -7193,6 +7385,35 @@ function bindActiveViewEvents() {
         persistAddrTags({ normalizeInputs: false });
       }
     });
+  });
+
+  $$('[data-addr-map]').forEach((btn) => {
+    btn.onclick = () => {
+      const id = btn.dataset.addrMap;
+      const valInp = document.querySelector(`[data-addr-field="value"][data-addr-id="${id}"]`);
+      const labelInp = document.querySelector(`[data-addr-field="label"][data-addr-id="${id}"]`);
+      openAddressMapModal({
+        initialAddress: valInp?.value?.trim() || '',
+        onValidate: (chosen) => {
+          if (valInp) {
+            valInp.value = chosen.label || '';
+            valInp.parentElement?.classList.toggle('has-value', valInp.value.length > 0);
+          }
+          if (
+            labelInp &&
+            chosen.city &&
+            (!labelInp.value.trim() || /^Adresse\s+\d+$/i.test(labelInp.value.trim()))
+          ) {
+            labelInp.value = chosen.city;
+            labelInp.parentElement?.classList.toggle('has-value', labelInp.value.length > 0);
+            const chip = document.querySelector(`[data-addr-chip="${id}"]`);
+            if (chip) chip.textContent = `📍 ${chosen.city}`;
+          }
+          persistAddrTags({ normalizeInputs: false });
+          showToast('Adresse sélectionnée sur la carte ✓');
+        }
+      });
+    };
   });
 
   const btnAddAddrTag = $('#btn-add-addr-tag');
