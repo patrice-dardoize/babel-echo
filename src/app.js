@@ -154,6 +154,7 @@ const app = {
   bingImageUrl: null,
   filterStatus: 'all', // all | to_prepare | prepared | verify | sent
   search: '',
+  mobRelanceSearchOpen: false,
   contactSourceFilter: 'all', // all | google | phone | app
   contactGoogleGroupFilter: 'all', // all | Google contactGroup resourceName
   contactOnlyActive: false,
@@ -1187,6 +1188,7 @@ function renderShellChrome() {
     }
 
     mobWrap.classList.toggle('hidden', isMobMenuOpen);
+    const isRelancesMobile = isMobileViewport() && app.nav === 'relances';
     const isContactsMobile = isMobileViewport() && app.nav === 'contacts';
     let mobileHeaderInnerHtml = `
       <div style="display:flex;align-items:center;gap:10px;min-width:0;flex-shrink:0;">
@@ -1195,7 +1197,97 @@ function renderShellChrome() {
       </div>
     `;
 
-    if (isContactsMobile && app.mobContactSearchOpen) {
+    if (isRelancesMobile && app.mobRelanceSearchOpen) {
+      mobileHeaderInnerHtml = `
+        <div class="mob-header-search">
+          <input id="inp-relance-search" type="search" data-no-clear="1" class="glass-input mob-header-search-input" value="${escapeHtml(app.search)}" placeholder="${escapeHtml(t('searchPlaceholder'))}" />
+          <button type="button" data-close-mob-relance-search class="mob-header-search-close" aria-label="Fermer la recherche" title="Fermer la recherche">✕</button>
+        </div>
+      `;
+    } else if (isRelancesMobile) {
+      const relCtx = getRelancesFilterContext();
+      const relFilterOptions = [
+        { id: 'all', ico: '📅', label: t('kpiUpcoming'), count: relCtx.counts.all },
+        { id: 'to_prepare', ico: '📝', label: t('kpiToPrepare'), count: relCtx.counts.to_prepare },
+        { id: 'prepared', ico: '📲', label: t('kpiPrepared'), count: relCtx.counts.prepared },
+        { id: 'verify', ico: '⚠️', label: t('kpiVerify'), count: relCtx.counts.verify },
+        { id: 'sent', ico: '✅', label: t('kpiSent'), count: relCtx.counts.sent }
+      ];
+      const hasRelFilterActive = app.filterStatus !== 'all';
+      const hasRelSearchActive = Boolean(app.search.trim());
+      const isRelFilterDdOpen = app.openDropdown === 'mobRelancesFilter';
+      const activeRelOpt = relFilterOptions.find((o) => o.id === app.filterStatus) || relFilterOptions[0];
+      const relFilterTitle = hasRelFilterActive
+        ? `Filtre actif : ${activeRelOpt.label}`
+        : 'Filtrer les relances';
+
+      mobileHeaderInnerHtml = `
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;flex-shrink:0;">
+          <span class="nav-icon">${curIcon}</span>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(curLabel)}</span>
+        </div>
+        <div class="mob-header-actions">
+          <div class="glass-dd">
+            <button
+              type="button"
+              data-dd-toggle="mobRelancesFilter"
+              class="glass-btn mob-hdr-btn mob-hdr-filter-pill ${hasRelFilterActive ? 'glass-btn-active' : ''}"
+              aria-label="Filtrer les relances : ${escapeHtml(activeRelOpt.label)} (${activeRelOpt.count})"
+              aria-expanded="${isRelFilterDdOpen ? 'true' : 'false'}"
+              title="${escapeHtml(relFilterTitle)}"
+            >
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(activeRelOpt.label)}</span>
+              <span class="mob-hdr-pill-count">${activeRelOpt.count}</span>
+              <span style="opacity:0.75;flex-shrink:0;font-size:10px;" aria-hidden="true">▾</span>
+            </button>
+            ${
+              isRelFilterDdOpen
+                ? `<div class="glass-dd-menu mob-contacts-dd-menu" style="left:auto;right:0;min-width:248px;max-width:min(330px,92vw);">
+                    <div class="mob-dd-section-lbl">Statut des relances</div>
+                    ${relFilterOptions
+                      .map((opt) => {
+                        const isAct = app.filterStatus === opt.id;
+                        return `
+                          <button type="button" data-rfilter="${opt.id}" class="glass-dd-item mob-dd-row ${isAct ? 'active' : ''}">
+                            <span class="mob-dd-main">
+                              <span class="mob-dd-ico" aria-hidden="true">${opt.ico}</span>
+                              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(opt.label)}</span>
+                            </span>
+                            <span class="mob-dd-meta">
+                              <span class="mob-dd-count">${opt.count}</span>
+                              <span class="mob-dd-check">${isAct ? '✓' : ''}</span>
+                            </span>
+                          </button>
+                        `;
+                      })
+                      .join('')}
+                    ${
+                      hasRelFilterActive
+                        ? `<div class="mob-dd-divider"></div>
+                           <button type="button" data-rfilter="all" class="glass-dd-item mob-dd-row">
+                             <span class="mob-dd-main">
+                               <span class="mob-dd-ico" aria-hidden="true">↺</span>
+                               <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Réinitialiser le filtre</span>
+                             </span>
+                           </button>`
+                        : ''
+                    }
+                  </div>`
+                : ''
+            }
+          </div>
+          <button
+            type="button"
+            data-open-mob-relance-search
+            class="glass-btn mob-hdr-btn mob-hdr-icon-btn ${hasRelSearchActive ? 'glass-btn-active' : ''}"
+            aria-label="Rechercher une relance"
+            title="${hasRelSearchActive ? `Recherche active : « ${escapeHtml(app.search.trim())} »` : 'Rechercher une relance'}"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          </button>
+        </div>
+      `;
+    } else if (isContactsMobile && app.mobContactSearchOpen) {
       mobileHeaderInnerHtml = `
         <div class="mob-header-search">
           <input id="inp-contact-search" type="search" data-no-clear="1" class="glass-input mob-header-search-input" value="${escapeHtml(app.contactSearch)}" placeholder="Rechercher nom, numéro…" />
@@ -1447,6 +1539,7 @@ function renderShellChrome() {
     btn.onclick = (e) => {
       e.stopPropagation();
       if (btn.dataset.nav !== 'contacts') app.mobContactSearchOpen = false;
+      if (btn.dataset.nav !== 'relances') app.mobRelanceSearchOpen = false;
       app.nav = btn.dataset.nav;
       app.openDropdown = null;
       renderApp();
@@ -1457,6 +1550,7 @@ function renderShellChrome() {
     btn.onclick = (e) => {
       e.stopPropagation();
       app.mobContactSearchOpen = false;
+      app.mobRelanceSearchOpen = false;
       app.nav = 'settings';
       app.settingsTab = btn.dataset.stab;
       app.openDropdown = null;
@@ -1504,7 +1598,7 @@ function renderShellChrome() {
 
 /* -------------------- View 1: Relances SMS -------------------- */
 
-function renderRelancesView() {
+function getRelancesFilterContext() {
   const allItems = getEnrichedEvents({ respectHorizon: true });
   const counts = {
     all: allItems.length,
@@ -1513,6 +1607,11 @@ function renderRelancesView() {
     verify: allItems.filter((x) => !x.contact).length,
     sent: allItems.filter((x) => x.status === 'sent').length
   };
+  return { allItems, counts };
+}
+
+function renderRelancesView() {
+  const { allItems, counts } = getRelancesFilterContext();
 
   const q = normalizeText(app.search);
   const filtered = allItems.filter((item) => {
@@ -1533,7 +1632,13 @@ function renderRelancesView() {
   const templates = app.store.templates?.length ? app.store.templates : DEFAULT_TEMPLATES;
   const viewMode = app.settings.viewMode || 'cards';
 
-  return `
+  const topControlsHtml = isMobileViewport()
+    ? counts.to_prepare > 0
+      ? `<div style="display:flex;justify-content:flex-end;">
+           <button id="btn-batch-prepare" type="button" class="glass-btn glass-btn-sm glass-btn-primary" style="width:100%;">✓ ${t('prepareAllReady')} (${counts.to_prepare})</button>
+         </div>`
+      : ''
+    : `
     <!-- Clickable KPI Count Badges acting directly as filters -->
     <div class="kpi-grid">
       <button type="button" class="glass-card kpi-card kpi-filter-card ${app.filterStatus === 'all' ? 'active' : ''}" data-rfilter="all">
@@ -1570,12 +1675,19 @@ function renderRelancesView() {
           : ''
       }
     </div>
+  `;
+
+  return `
+    ${topControlsHtml}
 
     <!-- Reminder Cards / List -->
     <div class="relances-grid-${viewMode}">
       ${
         !filtered.length
-          ? `<div class="glass-panel" style="padding:36px;text-align:center;color:var(--text-muted);">${t('noAppointments')}</div>`
+          ? `<div class="glass-panel" style="padding:36px;text-align:center;color:var(--text-muted);display:flex;flex-direction:column;align-items:center;gap:10px;">
+              <div>${t('noAppointments')}</div>
+              ${app.filterStatus !== 'all' ? `<button type="button" class="glass-btn glass-btn-sm" data-rfilter="all">Afficher tous les rendez-vous</button>` : ''}
+            </div>`
           : filtered
               .map((item) => {
                 const { event, match, contact, template, status, channel, bodyHtml } = item;
@@ -5634,8 +5746,31 @@ async function submitPinUnlock() {
 function bindActiveViewEvents() {
   // Relances View
   $$('[data-rfilter]').forEach((btn) => {
-    btn.onclick = () => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
       app.filterStatus = btn.dataset.rfilter;
+      app.openDropdown = null;
+      renderApp();
+    };
+  });
+  $$('[data-open-mob-relance-search]').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      app.openDropdown = null;
+      app.mobRelanceSearchOpen = true;
+      renderApp();
+      const ref = $('#inp-relance-search');
+      if (ref) {
+        ref.focus();
+        ref.setSelectionRange(ref.value.length, ref.value.length);
+      }
+    };
+  });
+  $$('[data-close-mob-relance-search]').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      app.search = '';
+      app.mobRelanceSearchOpen = false;
       renderApp();
     };
   });
@@ -6427,6 +6562,7 @@ function bindActiveViewEvents() {
   $$('[data-stab-inline]').forEach((btn) => {
     btn.onclick = () => {
       app.mobContactSearchOpen = false;
+      app.mobRelanceSearchOpen = false;
       app.nav = 'settings';
       app.settingsTab = btn.dataset.stabInline;
       app.openDropdown = null;
@@ -7148,6 +7284,7 @@ function bindGlobalEvents() {
     if (isMobileViewport()) {
       if (e) e.stopPropagation();
       app.mobContactSearchOpen = false;
+      app.mobRelanceSearchOpen = false;
       app.openDropdown = app.openDropdown === 'mobnav' ? null : 'mobnav';
       renderApp();
       return;
@@ -7180,7 +7317,12 @@ function bindGlobalEvents() {
       wasMob = nowMob;
       if (!nowMob) {
         app.mobContactSearchOpen = false;
-        if (app.openDropdown === 'mobnav' || app.openDropdown === 'mobContactsFilter') {
+        app.mobRelanceSearchOpen = false;
+        if (
+          app.openDropdown === 'mobnav' ||
+          app.openDropdown === 'mobContactsFilter' ||
+          app.openDropdown === 'mobRelancesFilter'
+        ) {
           app.openDropdown = null;
         }
       }
@@ -7246,6 +7388,7 @@ function bindGlobalEvents() {
       const prevRouteKey = getCurrentRouteKey();
       if (st.nav) app.nav = st.nav;
       if (app.nav !== 'contacts') app.mobContactSearchOpen = false;
+      if (app.nav !== 'relances') app.mobRelanceSearchOpen = false;
       if (st.settingsTab) app.settingsTab = st.settingsTab;
       const nextRouteKey = getCurrentRouteKey();
       navHistory.lastRouteKey = nextRouteKey;
@@ -7286,10 +7429,16 @@ function bindGlobalEvents() {
       renderApp();
       return;
     }
-    if (app.mobContactSearchOpen) {
+    if (app.mobContactSearchOpen || app.mobRelanceSearchOpen) {
       e.preventDefault();
-      app.contactSearch = '';
-      app.mobContactSearchOpen = false;
+      if (app.mobContactSearchOpen) {
+        app.contactSearch = '';
+        app.mobContactSearchOpen = false;
+      }
+      if (app.mobRelanceSearchOpen) {
+        app.search = '';
+        app.mobRelanceSearchOpen = false;
+      }
       renderApp();
     }
   });
