@@ -1284,8 +1284,8 @@ function renderShellChrome() {
       const allCustom = getNormalizedCustomTags(app.settings);
       const addrCount = allCustom.filter((x) => x.type === 'address').length;
       const sigCount = allCustom.filter((x) => x.type === 'signature').length;
-      const otherCount = allCustom.filter((x) => x.type === 'other').length + 1;
-      const totalCount = allCustom.length + 1;
+      const otherCount = allCustom.filter((x) => x.type === 'other').length;
+      const totalCount = allCustom.length;
       const tagFilterOptions = [
         { id: 'all', ico: '🗂️', label: 'Tous', count: totalCount },
         { id: 'address', ico: '📍', label: 'Adresses', count: addrCount },
@@ -3233,6 +3233,18 @@ function renderSettingsView() {
             </div>
           `;
         })()}
+
+        <div class="glass-card settings-subcard">
+          <div class="field-row" style="align-items:center;gap:12px;">
+            <div style="min-width:0;flex:1;">
+              <strong style="font-size:13.5px;">📞 Indicatif pays par défaut</strong>
+              <p class="settings-desc" style="margin-top:3px;">
+                Utilisé automatiquement pour compléter les numéros locaux lors de l’association des contacts et de l’envoi de SMS ou WhatsApp (ex. 06… → <span id="lbl-cc-example">${escapeHtml(app.settings.defaultCountryCode || '+33')}</span> 6…).
+              </p>
+            </div>
+            <input id="inp-set-cc" type="text" class="glass-input mono" value="${escapeHtml(app.settings.defaultCountryCode || '+33')}" placeholder="+33" style="width:96px;text-align:center;flex-shrink:0;" aria-label="Indicatif pays par défaut" />
+          </div>
+        </div>
       </section>
     `;
   } else if (app.settingsTab === 'matching') {
@@ -3242,23 +3254,12 @@ function renderSettingsView() {
     const otherTags = customTags.filter((x) => x.type === 'other');
     const canDeleteAddr = addrCount > 1;
     const canDeleteSig = sigCount > 1;
-    const ccItem = {
-      id: 'sys_default_cc',
-      type: 'other',
-      systemKey: 'defaultCountryCode',
-      locked: true,
-      tag: 'indicatif_pays',
-      label: 'Indicatif pays par défaut',
-      value: app.settings.defaultCountryCode || '+33',
-      isDefault: false
-    };
     const allDisplayTags = [
       ...customTags.filter((x) => x.type === 'address'),
       ...customTags.filter((x) => x.type === 'signature'),
-      ccItem,
       ...otherTags
     ];
-    const otherCount = otherTags.length + 1;
+    const otherCount = otherTags.length;
     const filteredTags = allDisplayTags.filter((item) =>
       app.tagFilterType === 'all' ? true : item.type === app.tagFilterType
     );
@@ -3299,12 +3300,9 @@ function renderSettingsView() {
                   .map((item) => {
                     const isAddr = item.type === 'address';
                     const isSig = item.type === 'signature';
-                    const isLocked = Boolean(item.locked);
-                    const isCc = item.systemKey === 'defaultCountryCode';
-                    const delDisabled = isLocked || (isAddr && !canDeleteAddr) || (isSig && !canDeleteSig);
-                    const delTitle = isLocked
-                      ? 'Tag par défaut non supprimable'
-                      : isAddr && !canDeleteAddr
+                    const delDisabled = (isAddr && !canDeleteAddr) || (isSig && !canDeleteSig);
+                    const delTitle =
+                      isAddr && !canDeleteAddr
                         ? "Il doit rester au moins 1 tag d'adresse"
                         : isSig && !canDeleteSig
                           ? 'Il doit rester au moins 1 tag de signature'
@@ -3319,9 +3317,7 @@ function renderSettingsView() {
                         : 'Ex : Lien visio';
                     const valPlaceholder = isSig
                       ? 'Ex : Patrice'
-                      : isCc
-                        ? 'Ex : +33'
-                        : "Ex : https://visio... ou code d'accès";
+                      : "Ex : https://visio... ou code d'accès";
                     return `
               <div class="glass-card tag-card-row" data-tag-id="${escapeHtml(item.id)}">
                 <div class="addr-tag-top">
@@ -3342,7 +3338,7 @@ function renderSettingsView() {
                 <div class="addr-tag-grid">
                   <label class="field-col">
                     <span style="font-size:11.5px;color:var(--text-dim);">Nom</span>
-                    <input type="text" class="glass-input ${isLocked ? 'tag-input-locked' : ''}" ${isLocked ? 'readonly tabindex="-1" data-no-clear="1"' : ''} data-tag-field="label" data-tag-id="${escapeHtml(item.id)}" value="${escapeHtml(item.label)}" placeholder="${escapeHtml(namePlaceholder)}" />
+                    <input type="text" class="glass-input" data-tag-field="label" data-tag-id="${escapeHtml(item.id)}" value="${escapeHtml(item.label)}" placeholder="${escapeHtml(namePlaceholder)}" />
                   </label>
                   <label class="field-col">
                     <span style="font-size:11.5px;color:var(--text-dim);">${escapeHtml(valLabel)}</span>
@@ -3359,15 +3355,10 @@ function renderSettingsView() {
                               <span>Carte</span>
                             </button>
                           </div>`
-                        : `<input type="text" class="glass-input ${isCc ? 'mono' : ''}" ${isCc ? 'id="inp-set-cc"' : `data-tag-field="value" data-tag-id="${escapeHtml(item.id)}"`} value="${escapeHtml(item.value)}" placeholder="${escapeHtml(valPlaceholder)}" />`
+                        : `<input type="text" class="glass-input" data-tag-field="value" data-tag-id="${escapeHtml(item.id)}" value="${escapeHtml(item.value)}" placeholder="${escapeHtml(valPlaceholder)}" />`
                     }
                   </label>
                 </div>
-                ${
-                  isCc
-                    ? `<p class="tag-cc-note">Utilisé automatiquement pour compléter les numéros locaux lors de l’association des contacts et de l’envoi de SMS ou WhatsApp (ex. 06… → <span id="lbl-cc-example">${escapeHtml(item.value || '+33')}</span> 6…).</p>`
-                    : ''
-                }
               </div>`;
                   })
                   .join('')

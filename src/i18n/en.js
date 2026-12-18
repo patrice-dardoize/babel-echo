@@ -123,7 +123,7 @@ export const en = {
     custom: 'Custom'
   },
   settingsMatchingTitle: 'Reminders',
-  settingsMatchingSub: 'Manage all your tags: addresses, signatures, default country code, and custom tags for your messages.',
+  settingsMatchingSub: 'Manage all your tags: addresses, signatures, and custom tags for your messages.',
   settingsBackupTitle: 'Local Storage & Android Install',
   settingsBackupSub: 'Offline IndexedDB storage with .json backup/restore and PWA installation on Windows & Android.',
   settingsSecurityTitle: 'Security & Identity',
