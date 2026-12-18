@@ -4186,7 +4186,7 @@ function openCountryCodeModal(initialSearch = '') {
         <button id="btn-cc-close" type="button" class="glass-btn glass-btn-sm" aria-label="Fermer">✕</button>
       </div>
 
-      <input id="inp-cc-search" type="search" class="glass-input" value="${escapeHtml(searchVal)}" placeholder="Rechercher un pays ou un indicatif (ex. France, +32)…" />
+      <input id="inp-cc-search" type="search" class="glass-input" value="${escapeHtml(searchVal)}" placeholder="Rechercher un pays ou un indicatif (ex. France, +33)…" />
 
       <div class="cc-modal-list">
         ${
