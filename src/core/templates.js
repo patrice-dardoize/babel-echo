@@ -197,7 +197,10 @@ export function getDefaultSignatureValue(settings = {}) {
 }
 
 export function getAllDynamicTags(settings = {}, lang = 'fr') {
-  const customTags = getNormalizedCustomTags(settings);
+  const typeRank = { address: 0, signature: 1, other: 2 };
+  const customTags = [...getNormalizedCustomTags(settings)].sort(
+    (a, b) => (typeRank[a.type] ?? 2) - (typeRank[b.type] ?? 2)
+  );
   const seen = new Set();
   const customChips = [];
 
