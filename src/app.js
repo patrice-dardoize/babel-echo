@@ -7687,8 +7687,11 @@ function bindActiveViewEvents() {
   const setConnectBtn = $('#btn-set-google-connect');
   if (setConnectBtn) {
     setConnectBtn.onclick = () => {
-      const needsAuth = !getGoogleSession().connected || app.settings.demoMode;
-      openSyncProgressModal({ interactive: needsAuth });
+      if (!getGoogleSession().connected) {
+        syncAllWithGoogle({ interactive: true });
+        return;
+      }
+      openSyncProgressModal({ interactive: Boolean(app.settings.demoMode) });
     };
   }
 
