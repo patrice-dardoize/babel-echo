@@ -34,10 +34,14 @@ import {
   escapeHtml,
   getAllDynamicTags,
   getDefaultAddressValue,
+  getDefaultSignatureValue,
   getNormalizedAddressTags,
+  getNormalizedCustomTags,
+  getNormalizedSignatureTags,
   pickAutoTemplate,
   renderTemplateText,
-  sanitizeAddressTagName
+  sanitizeAddressTagName,
+  sanitizeCustomTagName
 } from './core/templates.js';
 import { buildDemoDataset } from './core/demoData.js';
 import {
@@ -164,6 +168,7 @@ const app = {
   activeTemplateId: null,
   templateViewMode: 'list', // list | edit | create
   templateDraft: null,
+  tagFilterType: 'all', // all | address | signature | other
   syncing: false,
   lastSyncAt: null,
   cloudSaveState: 'idle', // idle | saving | saved | error
@@ -210,8 +215,10 @@ function scheduleCloudAutoSave() {
 }
 
 async function saveSettings({ pushCloud = false } = {}) {
+  app.settings.customTags = getNormalizedCustomTags(app.settings);
   app.settings.addressTags = getNormalizedAddressTags(app.settings);
   app.settings.defaultAddress = getDefaultAddressValue(app.settings);
+  app.settings.signature = getDefaultSignatureValue(app.settings);
   if (pushCloud) {
     app.settings.sharedPrefsUpdatedAt = Date.now();
   }
@@ -253,9 +260,10 @@ function buildDrivePayload() {
           : null,
       defaultTargetCalendarId: cleanCalId,
       selectedCalendarIds: cleanCalId ? [cleanCalId] : [],
-      signature: app.settings.signature || '',
+      signature: getDefaultSignatureValue(app.settings),
       defaultAddress: getDefaultAddressValue(app.settings),
       addressTags: getNormalizedAddressTags(app.settings),
+      customTags: getNormalizedCustomTags(app.settings),
       defaultCountryCode: app.settings.defaultCountryCode || '+33',
       enabledDirectories: getEnabledDirectories(),
       sourcePriority: app.settings.sourcePriority || ['app', 'google', 'phone'],
@@ -304,11 +312,29 @@ function applyMergedCloudPayload(merged) {
     if (typeof prefs.defaultCountryCode === 'string' && prefs.defaultCountryCode.trim()) {
       app.settings.defaultCountryCode = prefs.defaultCountryCode;
     }
-    if (Array.isArray(prefs.addressTags) && prefs.addressTags.length) {
-      app.settings.addressTags = getNormalizedAddressTags({ addressTags: prefs.addressTags });
+    if (Array.isArray(prefs.customTags) && prefs.customTags.length) {
+      app.settings.customTags = getNormalizedCustomTags({
+        customTags: prefs.customTags,
+        defaultAddress: prefs.defaultAddress,
+        signature: prefs.signature
+      });
+      app.settings.addressTags = getNormalizedAddressTags(app.settings);
       app.settings.defaultAddress = getDefaultAddressValue(app.settings);
+      app.settings.signature = getDefaultSignatureValue(app.settings);
+    } else if (Array.isArray(prefs.addressTags) && prefs.addressTags.length) {
+      app.settings.customTags = getNormalizedCustomTags({
+        addressTags: prefs.addressTags,
+        signature: typeof prefs.signature === 'string' ? prefs.signature : app.settings.signature
+      });
+      app.settings.addressTags = getNormalizedAddressTags(app.settings);
+      app.settings.defaultAddress = getDefaultAddressValue(app.settings);
+      app.settings.signature = getDefaultSignatureValue(app.settings);
     } else if (typeof prefs.defaultAddress === 'string' && prefs.defaultAddress) {
       app.settings.defaultAddress = prefs.defaultAddress;
+      app.settings.customTags = getNormalizedCustomTags({
+        defaultAddress: prefs.defaultAddress,
+        signature: typeof prefs.signature === 'string' ? prefs.signature : app.settings.signature
+      });
       app.settings.addressTags = getNormalizedAddressTags(app.settings);
     }
     if (prefs.enabledDirectories && typeof prefs.enabledDirectories === 'object') {
@@ -1231,6 +1257,7 @@ function renderShellChrome() {
     mobWrap.classList.toggle('hidden', isMobMenuOpen);
     const isRelancesMobile = isMobileViewport() && app.nav === 'relances';
     const isContactsMobile = isMobileViewport() && app.nav === 'contacts';
+    const isMatchingTagsMobile = isMobileViewport() && app.nav === 'settings' && app.settingsTab === 'matching';
     const mobSettingsBadge =
       isMobileViewport() && app.nav === 'settings'
         ? app.settingsTab === 'google'
@@ -1253,7 +1280,70 @@ function renderShellChrome() {
       ${mobHeaderRightHtml}
     `;
 
-    if (isRelancesMobile && app.mobRelanceSearchOpen) {
+    if (isMatchingTagsMobile) {
+      const allCustom = getNormalizedCustomTags(app.settings);
+      const addrCount = allCustom.filter((x) => x.type === 'address').length;
+      const sigCount = allCustom.filter((x) => x.type === 'signature').length;
+      const otherCount = allCustom.filter((x) => x.type === 'other').length + 1;
+      const totalCount = allCustom.length + 1;
+      const tagFilterOptions = [
+        { id: 'all', ico: '🗂️', label: 'Tous', count: totalCount },
+        { id: 'address', ico: '📍', label: 'Adresses', count: addrCount },
+        { id: 'signature', ico: '✍️', label: 'Signatures', count: sigCount },
+        { id: 'other', ico: '🏷️', label: 'Autres', count: otherCount }
+      ];
+      const hasTagFilterActive = app.tagFilterType !== 'all';
+      const isTagFilterDdOpen = app.openDropdown === 'mobTagsFilter';
+      const activeTagOpt = tagFilterOptions.find((o) => o.id === app.tagFilterType) || tagFilterOptions[0];
+
+      mobileHeaderInnerHtml = `
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;flex-shrink:0;">
+          <span class="nav-icon">${curIcon}</span>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(curLabel)}</span>
+        </div>
+        <div class="mob-header-actions">
+          <div class="glass-dd">
+            <button
+              type="button"
+              data-dd-toggle="mobTagsFilter"
+              class="glass-btn mob-hdr-btn mob-hdr-filter-pill ${hasTagFilterActive ? 'glass-btn-active' : ''}"
+              aria-label="Filtrer les tags : ${escapeHtml(activeTagOpt.label)} (${activeTagOpt.count})"
+              aria-expanded="${isTagFilterDdOpen ? 'true' : 'false'}"
+              title="${hasTagFilterActive ? `Filtre actif : ${escapeHtml(activeTagOpt.label)}` : 'Filtrer les tags'}"
+            >
+              <span style="flex-shrink:0;line-height:1;" aria-hidden="true">${activeTagOpt.ico}</span>
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(activeTagOpt.label)}</span>
+              <span class="mob-hdr-pill-count">${activeTagOpt.count}</span>
+              <span style="opacity:0.75;flex-shrink:0;font-size:10px;" aria-hidden="true">▾</span>
+            </button>
+            ${
+              isTagFilterDdOpen
+                ? `<div class="glass-dd-menu mob-contacts-dd-menu" style="left:auto;right:0;min-width:232px;max-width:min(310px,92vw);">
+                    <div class="mob-dd-section-lbl">Type de tag</div>
+                    ${tagFilterOptions
+                      .map((opt) => {
+                        const isAct = app.tagFilterType === opt.id;
+                        return `
+                          <button type="button" data-tag-filter="${opt.id}" class="glass-dd-item mob-dd-row ${isAct ? 'active' : ''}">
+                            <span class="mob-dd-main">
+                              <span class="mob-dd-ico" aria-hidden="true">${opt.ico}</span>
+                              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(opt.label)}</span>
+                            </span>
+                            <span class="mob-dd-meta">
+                              <span class="mob-dd-count">${opt.count}</span>
+                              <span class="mob-dd-check">${isAct ? '✓' : ''}</span>
+                            </span>
+                          </button>
+                        `;
+                      })
+                      .join('')}
+                  </div>`
+                : ''
+            }
+          </div>
+        </div>
+      `;
+    } else if (isRelancesMobile && app.mobRelanceSearchOpen) {
       mobileHeaderInnerHtml = `
         <div class="mob-header-search">
           <input id="inp-relance-search" type="search" data-no-clear="1" class="glass-input mob-header-search-input" value="${escapeHtml(app.search)}" placeholder="${escapeHtml(t('searchPlaceholder'))}" />
@@ -1526,6 +1616,11 @@ function renderShellChrome() {
   if (fabNewTemplate) {
     const showTemplateFab = app.nav === 'templates' && app.templateViewMode === 'list' && !isMobMenuOpen;
     fabNewTemplate.classList.toggle('hidden', !showTemplateFab);
+  }
+  const fabNewTag = $('#fab-new-tag');
+  if (fabNewTag) {
+    const showTagFab = app.nav === 'settings' && app.settingsTab === 'matching' && !isMobMenuOpen;
+    fabNewTag.classList.toggle('hidden', !showTagFab);
   }
   if (mobOverlay) {
     mobOverlay.classList.toggle('hidden', !isMobMenuOpen);
@@ -2452,26 +2547,58 @@ const SHORT_TAG_LABELS_FR = {
   '{{motif}}': 'Motif'
 };
 
+function getCustomTagIcon(item) {
+  if (!item) return '🏷️';
+  if (item.systemKey === 'defaultCountryCode') return '📞';
+  if (item.type === 'address') return '📍';
+  if (item.type === 'signature') return '✍️';
+  return '🏷️';
+}
+
+function getCustomTagChipClass(item) {
+  if (!item) return 'tag-chip-custom';
+  if (item.systemKey === 'defaultCountryCode') return 'tag-chip-phone';
+  if (item.type === 'address') return 'tag-chip-addr';
+  if (item.type === 'signature') return 'tag-chip-sig';
+  return 'tag-chip-custom';
+}
+
 function getTagDisplayMeta(tagKey) {
   const lang = getLang();
   const all = getAllDynamicTags(app.settings, lang);
-  const found = all.find((t) => t.key === tagKey);
+  const found = all.find((item) => item.key === tagKey);
   if (found) {
+    const lbl = lang === 'en' ? found.labelEn : found.labelFr;
     if (found.isAddress) {
-      const lbl = lang === 'en' ? found.labelEn : found.labelFr;
-      return { label: `📍 ${lbl}`, isAddress: true };
+      return { label: `📍 ${lbl}`, kind: 'addr', isAddress: true };
+    }
+    if (found.isSignature) {
+      return { label: `✍️ ${lbl}`, kind: 'sig', isAddress: false };
+    }
+    if (found.isCustom) {
+      return { label: `🏷️ ${lbl}`, kind: 'custom', isAddress: false };
     }
     const baseLbl = lang === 'en' ? found.labelEn : SHORT_TAG_LABELS_FR[found.key] || found.labelFr;
-    return { label: baseLbl, isAddress: false };
+    return { label: baseLbl, kind: 'core', isAddress: false };
   }
   const cleanName = String(tagKey || '').replace(/^\{\{|\}\}$/g, '');
-  return { label: cleanName || tagKey, isAddress: false };
+  if (cleanName === 'adresse') return { label: '📍 Adresse', kind: 'addr', isAddress: true };
+  if (cleanName === 'signature') return { label: '✍️ Signature', kind: 'sig', isAddress: false };
+  return { label: cleanName || tagKey, kind: 'core', isAddress: false };
 }
 
 function createTagTokenElement(tagKey) {
   const meta = getTagDisplayMeta(tagKey);
   const span = document.createElement('span');
-  span.className = `tpl-tag-token${meta.isAddress ? ' is-addr' : ''}`;
+  const kindCls =
+    meta.kind === 'addr'
+      ? ' is-addr'
+      : meta.kind === 'sig'
+        ? ' is-sig'
+        : meta.kind === 'custom'
+          ? ' is-custom'
+          : '';
+  span.className = `tpl-tag-token${kindCls}`;
   span.setAttribute('contenteditable', 'false');
   span.dataset.tag = tagKey;
   span.title = tagKey;
@@ -2597,8 +2724,15 @@ function renderTemplatesView() {
             ${getAllDynamicTags(app.settings, getLang())
               .map((tag) => {
                 const meta = getTagDisplayMeta(tag.key);
+                const chipCls = tag.isAddress
+                  ? 'tag-chip-addr'
+                  : tag.isSignature
+                    ? 'tag-chip-sig'
+                    : tag.isCustom
+                      ? 'tag-chip-custom'
+                      : '';
                 return `
-              <button type="button" class="tag-chip ${tag.isAddress ? 'tag-chip-addr' : ''}" data-insert-tag="${escapeHtml(tag.key)}" title="${escapeHtml(tag.key)}">
+              <button type="button" class="tag-chip ${chipCls}" data-insert-tag="${escapeHtml(tag.key)}" title="${escapeHtml(tag.key)}">
                 + ${escapeHtml(meta.label)}
               </button>`;
               })
@@ -3102,52 +3236,105 @@ function renderSettingsView() {
       </section>
     `;
   } else if (app.settingsTab === 'matching') {
-    const addrTags = getNormalizedAddressTags(app.settings);
-    const canDeleteAddr = addrTags.length > 1;
+    const customTags = getNormalizedCustomTags(app.settings);
+    const addrCount = customTags.filter((x) => x.type === 'address').length;
+    const sigCount = customTags.filter((x) => x.type === 'signature').length;
+    const otherTags = customTags.filter((x) => x.type === 'other');
+    const canDeleteAddr = addrCount > 1;
+    const canDeleteSig = sigCount > 1;
+    const ccItem = {
+      id: 'sys_default_cc',
+      type: 'other',
+      systemKey: 'defaultCountryCode',
+      locked: true,
+      tag: 'indicatif_pays',
+      label: 'Indicatif pays par défaut',
+      value: app.settings.defaultCountryCode || '+33',
+      isDefault: false
+    };
+    const allDisplayTags = [
+      ...customTags.filter((x) => x.type === 'address'),
+      ...customTags.filter((x) => x.type === 'signature'),
+      ccItem,
+      ...otherTags
+    ];
+    const otherCount = otherTags.length + 1;
+    const filteredTags = allDisplayTags.filter((item) =>
+      app.tagFilterType === 'all' ? true : item.type === app.tagFilterType
+    );
+    const isMob = isMobileViewport();
 
     body = `
-      <section class="settings-screen">
-        <div>
-          <h2 class="panel-title">🔗 ${escapeHtml(t('settingsMatchingTitle'))}</h2>
-          <p class="panel-sub">${escapeHtml(t('settingsMatchingSub'))}</p>
-        </div>
-
-        <div class="glass-card settings-subcard">
-          <div class="form-grid-2">
-            <label class="field-col">
-              <span class="field-label" style="margin:0;">Signature par défaut</span>
-              <input id="inp-set-signature" type="text" class="glass-input" value="${escapeHtml(app.settings.signature || '')}" placeholder="Ex : Patrice" />
-            </label>
-            <label class="field-col">
-              <span class="field-label" style="margin:0;">Indicatif pays par défaut</span>
-              <input id="inp-set-cc" type="text" class="glass-input mono" value="${escapeHtml(app.settings.defaultCountryCode || '+33')}" />
-            </label>
-          </div>
-        </div>
-
-        <div class="glass-card settings-subcard">
-          <div class="panel-header" style="align-items:center;">
-            <div>
-              <strong style="font-size:14px;">📍 Adresses utilisables dans les messages (${addrTags.length})</strong>
-              <p class="settings-desc" style="margin-top:2px;">
-                Ajoutez autant d'adresses que nécessaire (ex. Cabinet principal, Cabinet Lyon, Visio). Elles apparaissent comme pastilles dans l'éditeur de messages. Il doit toujours en rester au moins 1.
-              </p>
-            </div>
-            <button id="btn-add-addr-tag" type="button" class="glass-btn glass-btn-sm glass-btn-primary">+ Ajouter une adresse</button>
+      <section class="settings-screen settings-screen-tags">
+        <div class="tags-screen-head">
+          <div>
+            <h2 class="panel-title">🔗 ${escapeHtml(t('settingsMatchingTitle'))}</h2>
+            <p class="panel-sub">${escapeHtml(t('settingsMatchingSub'))}</p>
           </div>
 
-          <div style="display:flex;flex-direction:column;gap:10px;">
-            ${addrTags
-              .map(
-                (a, idx) => `
-              <div class="addr-tag-row" data-addr-id="${escapeHtml(a.id)}">
+          ${
+            !isMob
+              ? `<div class="tags-filter-bar">
+                  <button type="button" data-tag-filter="all" class="glass-btn glass-btn-sm ${app.tagFilterType === 'all' ? 'glass-btn-active' : ''}">
+                    🗂️ Tous <span class="tag-filter-cnt">(${allDisplayTags.length})</span>
+                  </button>
+                  <button type="button" data-tag-filter="address" class="glass-btn glass-btn-sm ${app.tagFilterType === 'address' ? 'glass-btn-active' : ''}">
+                    📍 Adresses <span class="tag-filter-cnt">(${addrCount})</span>
+                  </button>
+                  <button type="button" data-tag-filter="signature" class="glass-btn glass-btn-sm ${app.tagFilterType === 'signature' ? 'glass-btn-active' : ''}">
+                    ✍️ Signatures <span class="tag-filter-cnt">(${sigCount})</span>
+                  </button>
+                  <button type="button" data-tag-filter="other" class="glass-btn glass-btn-sm ${app.tagFilterType === 'other' ? 'glass-btn-active' : ''}">
+                    🏷️ Autres <span class="tag-filter-cnt">(${otherCount})</span>
+                  </button>
+                </div>`
+              : ''
+          }
+        </div>
+
+        <div class="view-scroll-pane tag-cards-list">
+          ${
+            filteredTags.length
+              ? filteredTags
+                  .map((item) => {
+                    const isAddr = item.type === 'address';
+                    const isSig = item.type === 'signature';
+                    const isLocked = Boolean(item.locked);
+                    const isCc = item.systemKey === 'defaultCountryCode';
+                    const delDisabled = isLocked || (isAddr && !canDeleteAddr) || (isSig && !canDeleteSig);
+                    const delTitle = isLocked
+                      ? 'Tag par défaut non supprimable'
+                      : isAddr && !canDeleteAddr
+                        ? "Il doit rester au moins 1 tag d'adresse"
+                        : isSig && !canDeleteSig
+                          ? 'Il doit rester au moins 1 tag de signature'
+                          : 'Supprimer ce tag';
+                    const icon = getCustomTagIcon(item);
+                    const chipCls = getCustomTagChipClass(item);
+                    const valLabel = isAddr ? 'Adresse complète' : isSig ? 'Signature' : 'Valeur';
+                    const namePlaceholder = isAddr
+                      ? 'Ex : Cabinet Lyon'
+                      : isSig
+                        ? 'Ex : Signature formelle'
+                        : 'Ex : Lien visio';
+                    const valPlaceholder = isSig
+                      ? 'Ex : Patrice'
+                      : isCc
+                        ? 'Ex : +33'
+                        : "Ex : https://visio... ou code d'accès";
+                    return `
+              <div class="glass-card tag-card-row" data-tag-id="${escapeHtml(item.id)}">
                 <div class="addr-tag-top">
-                  <span class="tag-chip tag-chip-addr" data-addr-chip="${escapeHtml(a.id)}" style="cursor:default;">📍 ${escapeHtml(a.label || a.tag)}</span>
+                  <span class="tag-chip ${chipCls}" data-tag-chip="${escapeHtml(item.id)}" style="cursor:default;">${icon} ${escapeHtml(item.label || item.tag)}</span>
                   <div class="btn-row">
-                    <button type="button" class="glass-btn glass-btn-sm ${a.isDefault ? 'glass-btn-active' : ''}" data-addr-default="${escapeHtml(a.id)}">
-                      ${a.isDefault ? '★ Par défaut' : 'Définir par défaut'}
-                    </button>
-                    <button type="button" class="glass-btn glass-btn-sm glass-btn-danger" data-addr-del="${escapeHtml(a.id)}" ${!canDeleteAddr ? 'disabled title="Il doit rester au moins 1 adresse"' : 'title="Supprimer cette adresse"'}>
+                    ${
+                      isAddr || isSig
+                        ? `<button type="button" class="glass-btn glass-btn-sm ${item.isDefault ? 'glass-btn-active' : ''}" data-tag-default="${escapeHtml(item.id)}">
+                            ${item.isDefault ? '★ Par défaut' : 'Définir par défaut'}
+                          </button>`
+                        : ''
+                    }
+                    <button type="button" class="glass-btn glass-btn-sm glass-btn-danger" data-tag-del="${escapeHtml(item.id)}" ${delDisabled ? `disabled title="${escapeHtml(delTitle)}"` : `title="${escapeHtml(delTitle)}"`}>
                       🗑 Supprimer
                     </button>
                   </div>
@@ -3155,27 +3342,37 @@ function renderSettingsView() {
                 <div class="addr-tag-grid">
                   <label class="field-col">
                     <span style="font-size:11.5px;color:var(--text-dim);">Nom</span>
-                    <input type="text" class="glass-input" data-addr-field="label" data-addr-id="${escapeHtml(a.id)}" value="${escapeHtml(a.label)}" placeholder="Ex : Cabinet Lyon" />
+                    <input type="text" class="glass-input ${isLocked ? 'tag-input-locked' : ''}" ${isLocked ? 'readonly tabindex="-1" data-no-clear="1"' : ''} data-tag-field="label" data-tag-id="${escapeHtml(item.id)}" value="${escapeHtml(item.label)}" placeholder="${escapeHtml(namePlaceholder)}" />
                   </label>
                   <label class="field-col">
-                    <span style="font-size:11.5px;color:var(--text-dim);">Adresse complète</span>
-                    <div class="addr-value-row">
-                      <input type="text" class="glass-input" data-addr-field="value" data-addr-id="${escapeHtml(a.id)}" value="${escapeHtml(a.value)}" placeholder="Ex : 14 rue des Lilas, 69003 Lyon" />
-                      <button type="button" class="glass-btn addr-map-btn" data-addr-map="${escapeHtml(a.id)}" title="Choisir sur la carte">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                          <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/>
-                          <line x1="8" y1="2" x2="8" y2="18"/>
-                          <line x1="16" y1="6" x2="16" y2="22"/>
-                        </svg>
-                        <span>Carte</span>
-                      </button>
-                    </div>
+                    <span style="font-size:11.5px;color:var(--text-dim);">${escapeHtml(valLabel)}</span>
+                    ${
+                      isAddr
+                        ? `<div class="addr-value-row">
+                            <input type="text" class="glass-input" data-tag-field="value" data-tag-type="address" data-tag-id="${escapeHtml(item.id)}" value="${escapeHtml(item.value)}" placeholder="Ex : 14 rue des Lilas, 69003 Lyon" />
+                            <button type="button" class="glass-btn addr-map-btn" data-tag-map="${escapeHtml(item.id)}" title="Choisir sur la carte">
+                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/>
+                                <line x1="8" y1="2" x2="8" y2="18"/>
+                                <line x1="16" y1="6" x2="16" y2="22"/>
+                              </svg>
+                              <span>Carte</span>
+                            </button>
+                          </div>`
+                        : `<input type="text" class="glass-input ${isCc ? 'mono' : ''}" ${isCc ? 'id="inp-set-cc"' : `data-tag-field="value" data-tag-id="${escapeHtml(item.id)}"`} value="${escapeHtml(item.value)}" placeholder="${escapeHtml(valPlaceholder)}" />`
+                    }
                   </label>
                 </div>
-              </div>`
-              )
-              .join('')}
-          </div>
+                ${
+                  isCc
+                    ? `<p class="tag-cc-note">Utilisé automatiquement pour compléter les numéros locaux lors de l’association des contacts et de l’envoi de SMS ou WhatsApp (ex. 06… → <span id="lbl-cc-example">${escapeHtml(item.value || '+33')}</span> 6…).</p>`
+                    : ''
+                }
+              </div>`;
+                  })
+                  .join('')
+              : `<div class="glass-card" style="padding:18px;text-align:center;color:var(--text-dim);font-size:13px;">Aucun tag dans cette catégorie.</div>`
+          }
         </div>
       </section>
     `;
@@ -3929,6 +4126,211 @@ function openAddressMapModal({ initialAddress = '', onValidate } = {}) {
         loadingOverlay.textContent = `Impossible de charger la carte (${err?.message || 'erreur réseau'}).`;
       }
     });
+}
+
+function openConfirmDeleteTagModal(target) {
+  if (!target) return;
+  const icon = getCustomTagIcon(target);
+  const chipCls = getCustomTagChipClass(target);
+  const html = `
+    <div class="modal-header">
+      <div>
+        <h3 style="margin:0;font-size:16px;">🗑 Supprimer ce tag ?</h3>
+        <p style="margin:3px 0 0;font-size:12px;color:var(--text-dim);">Cette action supprimera définitivement le tag de votre liste.</p>
+      </div>
+      <button id="btn-dt-close" type="button" class="glass-btn glass-btn-sm" aria-label="Fermer">✕</button>
+    </div>
+    <div class="glass-card" style="padding:12px;display:flex;flex-direction:column;gap:6px;">
+      <div>
+        <span class="tag-chip ${chipCls}" style="cursor:default;">${icon} ${escapeHtml(target.label || target.tag)}</span>
+      </div>
+      ${target.value ? `<div style="font-size:12px;color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(target.value)}</div>` : ''}
+    </div>
+    <div class="btn-row" style="justify-content:flex-end;">
+      <button id="btn-dt-cancel" type="button" class="glass-btn">Annuler</button>
+      <button id="btn-dt-confirm" type="button" class="glass-btn glass-btn-danger">🗑 Supprimer</button>
+    </div>
+  `;
+  openModal(html);
+  $('#btn-dt-close').onclick = () => closeModal();
+  $('#btn-dt-cancel').onclick = () => closeModal();
+  $('#btn-dt-confirm').onclick = async () => {
+    const remaining = getNormalizedCustomTags(app.settings).filter((x) => x.id !== target.id);
+    app.settings.customTags = remaining;
+    await saveSettings({ pushCloud: true });
+    closeModal();
+    showToast(`Tag « ${target.label} » supprimé ✓`);
+    renderApp();
+  };
+}
+
+function openNewTagModal(draftInit = null) {
+  const initType =
+    app.tagFilterType === 'signature'
+      ? 'signature'
+      : app.tagFilterType === 'other'
+        ? 'other'
+        : 'address';
+  const draft = draftInit
+    ? { ...draftInit }
+    : { type: initType, label: '', value: '' };
+
+  const renderCreateTagModal = () => {
+    const isAddr = draft.type === 'address';
+    const isSig = draft.type === 'signature';
+    const valLabel = isAddr ? 'Adresse complète' : isSig ? 'Signature' : 'Valeur';
+    const namePlaceholder = isAddr
+      ? 'Ex : Cabinet Lyon'
+      : isSig
+        ? 'Ex : Signature formelle'
+        : 'Ex : Lien visio';
+    const valPlaceholder = isSig
+      ? 'Ex : Dr Patrice Dardoize'
+      : "Ex : https://visio... ou code interphone B12";
+
+    const html = `
+      <div class="modal-header">
+        <div>
+          <h3 style="margin:0;font-size:16px;">✨ Nouveau tag</h3>
+          <p style="margin:3px 0 0;font-size:12px;color:var(--text-dim);">Choisissez le type de tag puis renseignez son nom et sa valeur.</p>
+        </div>
+        <button id="btn-nt-close" type="button" class="glass-btn glass-btn-sm" aria-label="Fermer">✕</button>
+      </div>
+
+      <form id="form-new-tag" style="display:flex;flex-direction:column;gap:14px;">
+        <div class="field-col">
+          <span class="field-label" style="margin:0;">Type de tag</span>
+          <div class="tag-type-grid">
+            <button type="button" data-nt-type="address" class="tag-type-choice ${isAddr ? 'is-active-addr' : ''}">
+              <span class="tag-type-title">📍 Adresse</span>
+              <span class="tag-type-sub">Lieu / cabinet</span>
+            </button>
+            <button type="button" data-nt-type="signature" class="tag-type-choice ${isSig ? 'is-active-sig' : ''}">
+              <span class="tag-type-title">✍️ Signature</span>
+              <span class="tag-type-sub">Nom ou formule</span>
+            </button>
+            <button type="button" data-nt-type="other" class="tag-type-choice ${!isAddr && !isSig ? 'is-active-other' : ''}">
+              <span class="tag-type-title">🏷️ Autre</span>
+              <span class="tag-type-sub">Lien, code, infos…</span>
+            </button>
+          </div>
+        </div>
+
+        <label class="field-col">
+          <span class="field-label" style="margin:0;">Nom du tag</span>
+          <input id="inp-nt-label" type="text" required class="glass-input" value="${escapeHtml(draft.label)}" placeholder="${escapeHtml(namePlaceholder)}" />
+        </label>
+
+        <label class="field-col">
+          <span class="field-label" style="margin:0;">${escapeHtml(valLabel)}</span>
+          ${
+            isAddr
+              ? `<div class="addr-value-row">
+                  <input id="inp-nt-value" type="text" class="glass-input" value="${escapeHtml(draft.value)}" placeholder="Ex : 14 rue des Lilas, 69003 Lyon" />
+                  <button id="btn-nt-map" type="button" class="glass-btn addr-map-btn" title="Choisir sur la carte">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/>
+                      <line x1="8" y1="2" x2="8" y2="18"/>
+                      <line x1="16" y1="6" x2="16" y2="22"/>
+                    </svg>
+                    <span>Carte</span>
+                  </button>
+                </div>`
+              : `<input id="inp-nt-value" type="text" class="glass-input" value="${escapeHtml(draft.value)}" placeholder="${escapeHtml(valPlaceholder)}" />`
+          }
+        </label>
+
+        <div class="btn-row" style="justify-content:flex-end;">
+          <button id="btn-nt-cancel" type="button" class="glass-btn">Annuler</button>
+          <button type="submit" class="glass-btn glass-btn-primary">✓ Créer le tag</button>
+        </div>
+      </form>
+    `;
+
+    openModal(html);
+
+    const syncDraft = () => {
+      draft.label = $('#inp-nt-label')?.value || '';
+      draft.value = $('#inp-nt-value')?.value || '';
+    };
+
+    $('#btn-nt-close').onclick = () => closeModal();
+    $('#btn-nt-cancel').onclick = () => closeModal();
+
+    $$('[data-nt-type]').forEach((b) => {
+      b.onclick = () => {
+        syncDraft();
+        draft.type = b.dataset.ntType;
+        renderCreateTagModal();
+      };
+    });
+
+    const valInp = $('#inp-nt-value');
+    if (isAddr && valInp) {
+      attachAddressAutocomplete(valInp, {
+        onSelect: (item) => {
+          const lblInp = $('#inp-nt-label');
+          if (lblInp && !lblInp.value.trim() && item.city) {
+            lblInp.value = item.city;
+            lblInp.parentElement?.classList.toggle('has-value', lblInp.value.length > 0);
+          }
+        }
+      });
+    }
+
+    const mapBtn = $('#btn-nt-map');
+    if (mapBtn) {
+      mapBtn.onclick = () => {
+        syncDraft();
+        openAddressMapModal({
+          initialAddress: draft.value.trim(),
+          onValidate: (chosen) => {
+            draft.value = chosen.label || '';
+            if (!draft.label.trim() && chosen.city) draft.label = chosen.city;
+            openNewTagModal(draft);
+          }
+        });
+      };
+    }
+
+    $('#form-new-tag').onsubmit = async (e) => {
+      e.preventDefault();
+      syncDraft();
+      const cleanLabel = draft.label.trim();
+      if (!cleanLabel) return;
+      const existing = getNormalizedCustomTags(app.settings);
+      const used = new Set(existing.map((x) => x.tag));
+      const fallback = draft.type === 'address' ? 'adresse' : draft.type === 'signature' ? 'signature' : 'tag';
+      const rawSlug = sanitizeCustomTagName(cleanLabel, fallback, draft.type);
+      const prefix =
+        draft.type === 'address' && !rawSlug.startsWith('adresse')
+          ? `adresse_${rawSlug}`
+          : draft.type === 'signature' && !rawSlug.startsWith('signature')
+            ? `signature_${rawSlug}`
+            : rawSlug;
+      let slug = prefix;
+      let suffix = 2;
+      while (used.has(slug)) slug = `${prefix}_${suffix++}`;
+      existing.push({
+        id: `${draft.type}_${Date.now()}`,
+        type: draft.type,
+        tag: slug,
+        label: cleanLabel,
+        value: draft.value.trim(),
+        isDefault: false
+      });
+      app.settings.customTags = existing;
+      if (app.tagFilterType !== 'all' && app.tagFilterType !== draft.type) {
+        app.tagFilterType = 'all';
+      }
+      await saveSettings({ pushCloud: true });
+      closeModal();
+      showToast(`Tag « ${cleanLabel} » créé ✓`);
+      renderApp();
+    };
+  };
+
+  renderCreateTagModal();
 }
 
 function sleepMs(ms) {
@@ -6441,19 +6843,22 @@ function bindActiveViewEvents() {
 
     const getAllMentionCandidates = () => {
       const lang = getLang();
-      const addrByTag = new Map(getNormalizedAddressTags(app.settings).map((a) => [`{{${a.tag}}}`, a]));
+      const customByTag = new Map(getNormalizedCustomTags(app.settings).map((item) => [`{{${item.tag}}}`, item]));
       return getAllDynamicTags(app.settings, lang).map((tag) => {
         const meta = getTagDisplayMeta(tag.key);
-        const addrObj = addrByTag.get(tag.key);
-        const hint = addrObj?.value || tag.key;
+        const customObj = customByTag.get(tag.key);
+        const hint = customObj?.value || tag.key;
+        const typeWords = tag.isAddress ? 'adresse location' : tag.isSignature ? 'signature' : tag.isCustom ? 'tag' : '';
         const searchStr = normalizeText(
-          `${meta.label} ${tag.labelFr} ${tag.labelEn} ${tag.key} ${addrObj?.value || ''} ${tag.isAddress ? 'adresse location' : ''}`
+          `${meta.label} ${tag.labelFr} ${tag.labelEn} ${tag.key} ${customObj?.value || ''} ${typeWords}`
         );
         return {
           key: tag.key,
           label: meta.label,
           hint,
           isAddress: Boolean(tag.isAddress),
+          isSignature: Boolean(tag.isSignature),
+          isCustom: Boolean(tag.isCustom),
           search: searchStr
         };
       });
@@ -7298,102 +7703,97 @@ function bindActiveViewEvents() {
     };
   }
 
-  // Multiple Address Tags Manager (minimum 1 enforced, automatic save)
-  const dedupeAddressTags = (list) => {
-    const seen = new Set();
-    return list.map((item, i) => {
-      const base = sanitizeAddressTagName(item.tag, i === 0 ? 'adresse' : `adresse_${i + 1}`);
-      let candidate = base;
-      let suffix = 2;
-      while (seen.has(candidate)) {
-        candidate = `${base}_${suffix++}`;
-      }
-      seen.add(candidate);
-      return { ...item, tag: candidate };
-    });
-  };
+  // Typed Custom Tags Manager (Address / Signature / Other + built-in Country Code, automatic save)
+  $$('[data-tag-filter]').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      app.tagFilterType = btn.dataset.tagFilter;
+      if (app.openDropdown === 'mobTagsFilter') app.openDropdown = null;
+      renderApp();
+    };
+  });
 
-  const readAddrRowsFromDom = () => {
-    const current = getNormalizedAddressTags(app.settings);
-    const byId = new Map(current.map((a) => [a.id, { ...a }]));
-    $$('[data-addr-field]').forEach((inp) => {
-      const item = byId.get(inp.dataset.addrId);
+  const readCustomTagsFromDom = () => {
+    const current = getNormalizedCustomTags(app.settings);
+    const byId = new Map(current.map((item) => [item.id, { ...item }]));
+    $$('[data-tag-field]').forEach((inp) => {
+      const item = byId.get(inp.dataset.tagId);
       if (!item) return;
-      const f = inp.dataset.addrField;
+      const f = inp.dataset.tagField;
       if (f === 'label' || f === 'value') {
         item[f] = inp.value.trim();
       }
     });
-    return Array.from(byId.values()).map((item, idx) => ({
-      ...item,
-      label: item.label || (idx === 0 ? 'Adresse principale' : `Adresse ${idx + 1}`)
-    }));
+    return getNormalizedCustomTags({ customTags: Array.from(byId.values()) });
   };
 
-  let addrSaveTimer = null;
-  const persistAddrTags = async ({ normalizeInputs = false } = {}) => {
-    clearTimeout(addrSaveTimer);
-    addrSaveTimer = null;
-    if (!document.querySelector('[data-addr-field]')) return;
-    const nextList = dedupeAddressTags(readAddrRowsFromDom());
-    nextList.forEach((a) => {
-      const chip = document.querySelector(`[data-addr-chip="${a.id}"]`);
-      if (chip) chip.textContent = `📍 ${a.label}`;
+  let customTagsSaveTimer = null;
+  const persistCustomTags = async ({ normalizeInputs = false } = {}) => {
+    clearTimeout(customTagsSaveTimer);
+    customTagsSaveTimer = null;
+    if (!document.querySelector('[data-tag-field]')) return;
+    const nextList = readCustomTagsFromDom();
+    nextList.forEach((item) => {
+      const chip = document.querySelector(`[data-tag-chip="${item.id}"]`);
+      if (chip) chip.textContent = `${getCustomTagIcon(item)} ${item.label}`;
       if (normalizeInputs) {
-        const labelInp = document.querySelector(`[data-addr-field="label"][data-addr-id="${a.id}"]`);
-        if (labelInp && labelInp.value.trim() !== a.label) labelInp.value = a.label;
+        const labelInp = document.querySelector(`[data-tag-field="label"][data-tag-id="${item.id}"]`);
+        if (labelInp && labelInp.value.trim() !== item.label) labelInp.value = item.label;
       }
     });
-    const prevSerialized = JSON.stringify(getNormalizedAddressTags(app.settings));
+    const prevSerialized = JSON.stringify(getNormalizedCustomTags(app.settings));
     const nextSerialized = JSON.stringify(nextList);
     if (prevSerialized === nextSerialized) return;
-    app.settings.addressTags = nextList;
+    app.settings.customTags = nextList;
     await saveSettings({ pushCloud: true });
   };
 
-  const scheduleAddrTagsSave = () => {
-    clearTimeout(addrSaveTimer);
-    addrSaveTimer = setTimeout(() => {
-      persistAddrTags({ normalizeInputs: false });
+  const scheduleCustomTagsSave = () => {
+    clearTimeout(customTagsSaveTimer);
+    customTagsSaveTimer = setTimeout(() => {
+      persistCustomTags({ normalizeInputs: false });
     }, 450);
   };
 
-  $$('[data-addr-field]').forEach((inp) => {
+  $$('[data-tag-field]').forEach((inp) => {
+    if (inp.readOnly) return;
     inp.addEventListener('input', () => {
-      if (inp.dataset.addrField === 'label') {
-        const id = inp.dataset.addrId;
-        const current = getNormalizedAddressTags(app.settings).find((a) => a.id === id);
-        const preview = inp.value.trim() || current?.label || 'Adresse';
-        const chip = document.querySelector(`[data-addr-chip="${id}"]`);
-        if (chip) chip.textContent = `📍 ${preview}`;
+      if (inp.dataset.tagField === 'label') {
+        const id = inp.dataset.tagId;
+        const current = getNormalizedCustomTags(app.settings).find((item) => item.id === id);
+        if (current) {
+          const preview = inp.value.trim() || current.label || current.tag;
+          const chip = document.querySelector(`[data-tag-chip="${id}"]`);
+          if (chip) chip.textContent = `${getCustomTagIcon(current)} ${preview}`;
+        }
       }
-      scheduleAddrTagsSave();
+      scheduleCustomTagsSave();
     });
-    inp.addEventListener('change', () => persistAddrTags({ normalizeInputs: true }));
-    inp.addEventListener('blur', () => persistAddrTags({ normalizeInputs: true }));
+    inp.addEventListener('change', () => persistCustomTags({ normalizeInputs: true }));
+    inp.addEventListener('blur', () => persistCustomTags({ normalizeInputs: true }));
   });
 
-  // Attach IGN Géoplateforme + Photon address autocomplete to every address tag value field
-  $$('[data-addr-field="value"]').forEach((inp) => {
+  // Attach IGN Géoplateforme + Photon address autocomplete to address tag value fields
+  $$('[data-tag-field="value"][data-tag-type="address"]').forEach((inp) => {
     attachAddressAutocomplete(inp, {
       onSelect: (item) => {
-        const id = inp.dataset.addrId;
-        const labelInp = document.querySelector(`[data-addr-field="label"][data-addr-id="${id}"]`);
+        const id = inp.dataset.tagId;
+        const labelInp = document.querySelector(`[data-tag-field="label"][data-tag-id="${id}"]`);
         if (labelInp && (!labelInp.value.trim() || /^Adresse\s+\d+$/i.test(labelInp.value.trim())) && item.city) {
           labelInp.value = item.city;
-          const chip = document.querySelector(`[data-addr-chip="${id}"]`);
+          const chip = document.querySelector(`[data-tag-chip="${id}"]`);
           if (chip) chip.textContent = `📍 ${item.city}`;
         }
-        persistAddrTags({ normalizeInputs: false });
+        persistCustomTags({ normalizeInputs: false });
       }
     });
   });
 
-  $$('[data-addr-map]').forEach((btn) => {
+  $$('[data-tag-map]').forEach((btn) => {
     btn.onclick = () => {
-      const id = btn.dataset.addrMap;
-      const valInp = document.querySelector(`[data-addr-field="value"][data-addr-id="${id}"]`);
-      const labelInp = document.querySelector(`[data-addr-field="label"][data-addr-id="${id}"]`);
+      const id = btn.dataset.tagMap;
+      const valInp = document.querySelector(`[data-tag-field="value"][data-tag-id="${id}"]`);
+      const labelInp = document.querySelector(`[data-tag-field="label"][data-tag-id="${id}"]`);
       openAddressMapModal({
         initialAddress: valInp?.value?.trim() || '',
         onValidate: (chosen) => {
@@ -7408,68 +7808,54 @@ function bindActiveViewEvents() {
           ) {
             labelInp.value = chosen.city;
             labelInp.parentElement?.classList.toggle('has-value', labelInp.value.length > 0);
-            const chip = document.querySelector(`[data-addr-chip="${id}"]`);
+            const chip = document.querySelector(`[data-tag-chip="${id}"]`);
             if (chip) chip.textContent = `📍 ${chosen.city}`;
           }
-          persistAddrTags({ normalizeInputs: false });
+          persistCustomTags({ normalizeInputs: false });
           showToast('Adresse sélectionnée sur la carte ✓');
         }
       });
     };
   });
 
-  const btnAddAddrTag = $('#btn-add-addr-tag');
-  if (btnAddAddrTag) {
-    btnAddAddrTag.onclick = async () => {
-      clearTimeout(addrSaveTimer);
-      const list = dedupeAddressTags(readAddrRowsFromDom());
-      const used = new Set(list.map((a) => a.tag));
-      let idx = list.length + 1;
-      let tagName = `adresse_${idx}`;
-      while (used.has(tagName)) {
-        idx++;
-        tagName = `adresse_${idx}`;
-      }
-      list.push({
-        id: 'addr_' + Date.now(),
-        tag: tagName,
-        label: `Adresse ${idx}`,
-        value: '',
-        isDefault: false
-      });
-      app.settings.addressTags = list;
-      await saveSettings({ pushCloud: true });
-      showToast(`Adresse ${idx} ajoutée ✓`);
-      renderApp();
-    };
-  }
-
-  $$('[data-addr-default]').forEach((btn) => {
+  $$('[data-tag-default]').forEach((btn) => {
     btn.onclick = async () => {
-      clearTimeout(addrSaveTimer);
-      const targetId = btn.dataset.addrDefault;
-      const list = dedupeAddressTags(readAddrRowsFromDom()).map((a) => ({ ...a, isDefault: a.id === targetId }));
-      app.settings.addressTags = list;
+      clearTimeout(customTagsSaveTimer);
+      const targetId = btn.dataset.tagDefault;
+      const list = readCustomTagsFromDom();
+      const target = list.find((item) => item.id === targetId);
+      if (!target) return;
+      const updated = list.map((item) =>
+        item.type === target.type ? { ...item, isDefault: item.id === targetId } : item
+      );
+      app.settings.customTags = updated;
       await saveSettings({ pushCloud: true });
-      showToast('Adresse par défaut mise à jour ✓');
+      showToast(target.type === 'signature' ? 'Signature par défaut mise à jour ✓' : 'Adresse par défaut mise à jour ✓');
       renderApp();
     };
   });
 
-  $$('[data-addr-del]').forEach((btn) => {
-    btn.onclick = async () => {
-      clearTimeout(addrSaveTimer);
-      const list = dedupeAddressTags(readAddrRowsFromDom());
-      if (list.length <= 1) {
-        showToast('Impossible : il doit rester au moins 1 adresse.');
+  $$('[data-tag-del]').forEach((btn) => {
+    btn.onclick = () => {
+      clearTimeout(customTagsSaveTimer);
+      const targetId = btn.dataset.tagDel;
+      if (targetId === 'sys_default_cc') {
+        showToast('Ce tag par défaut ne peut pas être supprimé.');
         return;
       }
-      const remaining = list.filter((a) => a.id !== btn.dataset.addrDel);
-      if (!remaining.some((a) => a.isDefault)) remaining[0].isDefault = true;
-      app.settings.addressTags = remaining;
-      await saveSettings({ pushCloud: true });
-      showToast('Adresse supprimée ✓');
-      renderApp();
+      const list = readCustomTagsFromDom();
+      const target = list.find((item) => item.id === targetId);
+      if (!target) return;
+      if (target.type === 'address' && list.filter((x) => x.type === 'address').length <= 1) {
+        showToast("Impossible : il doit rester au moins 1 tag d'adresse.");
+        return;
+      }
+      if (target.type === 'signature' && list.filter((x) => x.type === 'signature').length <= 1) {
+        showToast('Impossible : il doit rester au moins 1 tag de signature.');
+        return;
+      }
+      app.settings.customTags = list;
+      openConfirmDeleteTagModal(target);
     };
   });
 
@@ -7608,41 +7994,30 @@ function bindActiveViewEvents() {
     };
   }
 
-  const inpSetSig = $('#inp-set-signature');
   const inpSetCc = $('#inp-set-cc');
-  if (inpSetSig || inpSetCc) {
-    let defaultsSaveTimer = null;
-    const persistMatchingDefaults = async ({ normalizeInputs = false } = {}) => {
-      clearTimeout(defaultsSaveTimer);
-      defaultsSaveTimer = null;
-      const nextSig = (inpSetSig?.value ?? app.settings.signature ?? '').trim();
-      const rawCc = (inpSetCc?.value ?? app.settings.defaultCountryCode ?? '+33').trim();
+  if (inpSetCc) {
+    let ccSaveTimer = null;
+    const persistDefaultCc = async ({ normalizeInput = false } = {}) => {
+      clearTimeout(ccSaveTimer);
+      ccSaveTimer = null;
+      const rawCc = (inpSetCc.value ?? app.settings.defaultCountryCode ?? '+33').trim();
       const nextCc = rawCc || '+33';
-      if (normalizeInputs) {
-        if (inpSetSig && inpSetSig.value !== nextSig) inpSetSig.value = nextSig;
-        if (inpSetCc && inpSetCc.value !== nextCc) inpSetCc.value = nextCc;
-      }
-      if (
-        nextSig === (app.settings.signature || '') &&
-        nextCc === (app.settings.defaultCountryCode || '+33')
-      ) {
-        return;
-      }
-      app.settings.signature = nextSig;
+      const exEl = $('#lbl-cc-example');
+      if (exEl) exEl.textContent = nextCc;
+      if (normalizeInput && inpSetCc.value !== nextCc) inpSetCc.value = nextCc;
+      if (nextCc === (app.settings.defaultCountryCode || '+33')) return;
       app.settings.defaultCountryCode = nextCc;
       await saveSettings({ pushCloud: true });
     };
-    const scheduleMatchingDefaultsSave = () => {
-      clearTimeout(defaultsSaveTimer);
-      defaultsSaveTimer = setTimeout(() => {
-        persistMatchingDefaults({ normalizeInputs: false });
-      }, 450);
+    const scheduleCcSave = () => {
+      const exEl = $('#lbl-cc-example');
+      if (exEl) exEl.textContent = inpSetCc.value.trim() || '+33';
+      clearTimeout(ccSaveTimer);
+      ccSaveTimer = setTimeout(() => persistDefaultCc({ normalizeInput: false }), 450);
     };
-    [inpSetSig, inpSetCc].filter(Boolean).forEach((inp) => {
-      inp.addEventListener('input', scheduleMatchingDefaultsSave);
-      inp.addEventListener('change', () => persistMatchingDefaults({ normalizeInputs: true }));
-      inp.addEventListener('blur', () => persistMatchingDefaults({ normalizeInputs: true }));
-    });
+    inpSetCc.addEventListener('input', scheduleCcSave);
+    inpSetCc.addEventListener('change', () => persistDefaultCc({ normalizeInput: true }));
+    inpSetCc.addEventListener('blur', () => persistDefaultCc({ normalizeInput: true }));
   }
 
   const btnBio = $('#btn-setup-bio');
@@ -7828,6 +8203,8 @@ function bindGlobalEvents() {
       $('#inp-tpl-name')?.focus();
     };
   }
+  const fabTag = $('#fab-new-tag');
+  if (fabTag) fabTag.onclick = () => openNewTagModal();
 
   $('#btn-demo-connect-google').onclick = () => syncAllWithGoogle({ interactive: true });
   $('#btn-demo-exit').onclick = async () => {
@@ -8083,13 +8460,18 @@ function bindGlobalEvents() {
 async function init() {
   const savedSettings = await kvGet(KV_SETTINGS, null);
   app.settings = { ...DEFAULT_SETTINGS, ...(savedSettings || {}) };
+  app.settings.customTags = getNormalizedCustomTags(app.settings);
   app.settings.addressTags = getNormalizedAddressTags(app.settings);
+  app.settings.signature = getDefaultSignatureValue(app.settings);
   if (app.settings.demoMode && app.settings.addressTags.length === 1 && !app.settings.addressTags[0].value) {
-    app.settings.addressTags = [
-      { id: 'addr_default', tag: 'adresse', label: 'Cabinet Principal', value: '14 rue des Lilas, Lyon', isDefault: true },
-      { id: 'addr_bellecour', tag: 'adresse_bellecour', label: 'Cabinet Bellecour', value: '8 place Bellecour, Lyon (Interphone B12)', isDefault: false }
+    app.settings.customTags = [
+      { id: 'addr_default', type: 'address', tag: 'adresse', label: 'Cabinet Principal', value: '14 rue des Lilas, Lyon', isDefault: true },
+      { id: 'addr_bellecour', type: 'address', tag: 'adresse_bellecour', label: 'Cabinet Bellecour', value: '8 place Bellecour, Lyon (Interphone B12)', isDefault: false },
+      { id: 'sig_default', type: 'signature', tag: 'signature', label: 'Signature principale', value: app.settings.signature || 'Patrice', isDefault: true }
     ];
-    app.settings.defaultAddress = app.settings.addressTags[0].value;
+    app.settings.addressTags = getNormalizedAddressTags(app.settings);
+    app.settings.defaultAddress = getDefaultAddressValue(app.settings);
+    app.settings.signature = getDefaultSignatureValue(app.settings);
   }
 
   let savedStore = await kvGet(KV_STORE, null);

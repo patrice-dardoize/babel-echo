@@ -10,13 +10,13 @@ export const CORE_DYNAMIC_TAGS = [
   { key: '{{heure}}', labelFr: 'Heure début', labelEn: 'Start time' },
   { key: '{{heure_fin}}', labelFr: 'Heure fin', labelEn: 'End time' },
   { key: '{{duree}}', labelFr: 'Durée', labelEn: 'Duration' },
-  { key: '{{motif}}', labelFr: 'Motif / Titre', labelEn: 'Subject' },
-  { key: '{{signature}}', labelFr: 'Signature', labelEn: 'Signature' }
+  { key: '{{motif}}', labelFr: 'Motif / Titre', labelEn: 'Subject' }
 ];
 
 export const DYNAMIC_TAGS = [
   ...CORE_DYNAMIC_TAGS,
-  { key: '{{adresse}}', labelFr: 'Adresse / Lieu', labelEn: 'Location', isAddress: true }
+  { key: '{{adresse}}', labelFr: 'Adresse / Lieu', labelEn: 'Location', isAddress: true, tagType: 'address' },
+  { key: '{{signature}}', labelFr: 'Signature', labelEn: 'Signature', isSignature: true, tagType: 'signature' }
 ];
 
 const RESERVED_TAG_NAMES = new Set([
@@ -29,11 +29,10 @@ const RESERVED_TAG_NAMES = new Set([
   'heure',
   'heure_fin',
   'duree',
-  'motif',
-  'signature'
+  'motif'
 ]);
 
-export function sanitizeAddressTagName(raw, fallback = 'adresse') {
+export function sanitizeCustomTagName(raw, fallback = 'tag', type = 'other') {
   let clean = String(raw || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -41,35 +40,148 @@ export function sanitizeAddressTagName(raw, fallback = 'adresse') {
     .replace(/[^a-z0-9_]+/g, '_')
     .replace(/^_+|_+$/g, '');
   if (!clean) clean = fallback;
-  if (RESERVED_TAG_NAMES.has(clean)) clean = `adresse_${clean}`;
+  if (RESERVED_TAG_NAMES.has(clean)) {
+    const prefix = type === 'address' ? 'adresse' : type === 'signature' ? 'signature' : 'tag';
+    clean = `${prefix}_${clean}`;
+  }
   return clean;
 }
 
-export function getNormalizedAddressTags(settings = {}) {
-  const list = Array.isArray(settings.addressTags) && settings.addressTags.length
-    ? settings.addressTags
-    : [
-        {
-          id: 'addr_default',
-          tag: 'adresse',
-          label: 'Adresse principale',
-          value: settings.defaultAddress || '',
-          isDefault: true
-        }
-      ];
+export function sanitizeAddressTagName(raw, fallback = 'adresse') {
+  return sanitizeCustomTagName(raw, fallback, 'address');
+}
 
-  const normalized = list.map((a, idx) => ({
-    id: a.id || `addr_${idx + 1}`,
-    tag: sanitizeAddressTagName(a.tag, idx === 0 ? 'adresse' : `adresse_${idx + 1}`),
-    label: String(a.label || (idx === 0 ? 'Adresse principale' : `Adresse ${idx + 1}`)).trim(),
-    value: String(a.value || '').trim(),
-    isDefault: Boolean(a.isDefault)
-  }));
-
-  if (!normalized.some((a) => a.isDefault) && normalized.length) {
-    normalized[0].isDefault = true;
+export function getNormalizedCustomTags(settings = {}) {
+  let source = [];
+  if (Array.isArray(settings.customTags) && settings.customTags.length) {
+    source = settings.customTags.map((item) => ({ ...item }));
+  } else {
+    const legacyAddrs = Array.isArray(settings.addressTags) && settings.addressTags.length
+      ? settings.addressTags
+      : [
+          {
+            id: 'addr_default',
+            tag: 'adresse',
+            label: 'Adresse principale',
+            value: settings.defaultAddress || '',
+            isDefault: true
+          }
+        ];
+    source = [
+      ...legacyAddrs.map((a) => ({ ...a, type: 'address' })),
+      {
+        id: 'sig_default',
+        type: 'signature',
+        tag: 'signature',
+        label: 'Signature principale',
+        value: String(settings.signature || '').trim(),
+        isDefault: true
+      }
+    ];
   }
+
+  let addrIdx = 0;
+  let sigIdx = 0;
+  let otherIdx = 0;
+  const seenTags = new Set();
+
+  const normalized = source.map((raw, idx) => {
+    const type = raw?.type === 'address' || raw?.type === 'signature' ? raw.type : 'other';
+    let fallbackTag = 'tag';
+    let fallbackLabel = 'Tag';
+    if (type === 'address') {
+      addrIdx += 1;
+      fallbackTag = addrIdx === 1 ? 'adresse' : `adresse_${addrIdx}`;
+      fallbackLabel = addrIdx === 1 ? 'Adresse principale' : `Adresse ${addrIdx}`;
+    } else if (type === 'signature') {
+      sigIdx += 1;
+      fallbackTag = sigIdx === 1 ? 'signature' : `signature_${sigIdx}`;
+      fallbackLabel = sigIdx === 1 ? 'Signature principale' : `Signature ${sigIdx}`;
+    } else {
+      otherIdx += 1;
+      fallbackTag = `tag_${otherIdx}`;
+      fallbackLabel = `Tag ${otherIdx}`;
+    }
+
+    const baseTag = sanitizeCustomTagName(raw?.tag, fallbackTag, type);
+    let candidate = baseTag;
+    let suffix = 2;
+    while (seenTags.has(candidate)) {
+      candidate = `${baseTag}_${suffix++}`;
+    }
+    seenTags.add(candidate);
+
+    return {
+      id: raw?.id || `${type}_${idx + 1}`,
+      type,
+      tag: candidate,
+      label: String(raw?.label || fallbackLabel).trim() || fallbackLabel,
+      value: String(raw?.value ?? '').trim(),
+      isDefault: type === 'address' || type === 'signature' ? Boolean(raw?.isDefault) : false
+    };
+  });
+
+  // Guarantee at least 1 address tag and 1 default address
+  let addrs = normalized.filter((t) => t.type === 'address');
+  if (!addrs.length) {
+    const defAddr = {
+      id: 'addr_default',
+      type: 'address',
+      tag: seenTags.has('adresse') ? 'adresse_1' : 'adresse',
+      label: 'Adresse principale',
+      value: String(settings.defaultAddress || '').trim(),
+      isDefault: true
+    };
+    seenTags.add(defAddr.tag);
+    normalized.unshift(defAddr);
+    addrs = [defAddr];
+  }
+  if (!addrs.some((a) => a.isDefault)) {
+    addrs[0].isDefault = true;
+  } else {
+    let foundDef = false;
+    addrs.forEach((a) => {
+      if (a.isDefault && !foundDef) foundDef = true;
+      else a.isDefault = false;
+    });
+  }
+
+  // Guarantee at least 1 signature tag and 1 default signature
+  let sigs = normalized.filter((t) => t.type === 'signature');
+  if (!sigs.length) {
+    const defSig = {
+      id: 'sig_default',
+      type: 'signature',
+      tag: seenTags.has('signature') ? 'signature_1' : 'signature',
+      label: 'Signature principale',
+      value: String(settings.signature || '').trim(),
+      isDefault: true
+    };
+    seenTags.add(defSig.tag);
+    const firstNonAddrIdx = normalized.findIndex((t) => t.type !== 'address');
+    if (firstNonAddrIdx >= 0) normalized.splice(firstNonAddrIdx, 0, defSig);
+    else normalized.push(defSig);
+    sigs = [defSig];
+  }
+  if (!sigs.some((s) => s.isDefault)) {
+    sigs[0].isDefault = true;
+  } else {
+    let foundDef = false;
+    sigs.forEach((s) => {
+      if (s.isDefault && !foundDef) foundDef = true;
+      else s.isDefault = false;
+    });
+  }
+
   return normalized;
+}
+
+export function getNormalizedAddressTags(settings = {}) {
+  return getNormalizedCustomTags(settings).filter((t) => t.type === 'address');
+}
+
+export function getNormalizedSignatureTags(settings = {}) {
+  return getNormalizedCustomTags(settings).filter((t) => t.type === 'signature');
 }
 
 export function getDefaultAddressValue(settings = {}) {
@@ -78,34 +190,46 @@ export function getDefaultAddressValue(settings = {}) {
   return def?.value || settings.defaultAddress || '';
 }
 
-export function getAllDynamicTags(settings = {}, lang = 'fr') {
-  const addrTags = getNormalizedAddressTags(settings);
-  const seen = new Set();
-  const addressChips = [];
+export function getDefaultSignatureValue(settings = {}) {
+  const tags = getNormalizedSignatureTags(settings);
+  const def = tags.find((s) => s.isDefault) || tags[0];
+  return def ? def.value : String(settings.signature || '');
+}
 
-  for (const a of addrTags) {
-    const key = `{{${a.tag}}}`;
+export function getAllDynamicTags(settings = {}, lang = 'fr') {
+  const customTags = getNormalizedCustomTags(settings);
+  const seen = new Set();
+  const customChips = [];
+
+  for (const item of customTags) {
+    const key = `{{${item.tag}}}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    addressChips.push({
+    customChips.push({
       key,
-      labelFr: a.label || a.tag,
-      labelEn: a.label || a.tag,
-      isAddress: true
+      labelFr: item.label || item.tag,
+      labelEn: item.label || item.tag,
+      isAddress: item.type === 'address',
+      isSignature: item.type === 'signature',
+      isCustom: item.type === 'other',
+      tagType: item.type
     });
   }
 
   // Always ensure {{adresse}} is available as a generic location/default-address tag
   if (!seen.has('{{adresse}}')) {
-    addressChips.unshift({
+    customChips.unshift({
       key: '{{adresse}}',
       labelFr: lang === 'en' ? 'Event / Default address' : 'Adresse du RDV / Défaut',
       labelEn: 'Event / Default address',
-      isAddress: true
+      isAddress: true,
+      isSignature: false,
+      isCustom: false,
+      tagType: 'address'
     });
   }
 
-  return [...CORE_DYNAMIC_TAGS, ...addressChips];
+  return [...CORE_DYNAMIC_TAGS, ...customChips];
 }
 
 function formatWeekday(date, lang = 'fr') {
@@ -155,8 +279,9 @@ export function buildTagValues(event, contact, settings = {}, lang = 'fr') {
   const fullName = contact
     ? `${contact.prenom || ''} ${contact.nom || ''}`.trim() || contact.fullName || ''
     : '';
-  const addrTags = getNormalizedAddressTags(settings);
+  const customTags = getNormalizedCustomTags(settings);
   const defaultAddr = getDefaultAddressValue(settings);
+  const defaultSig = getDefaultSignatureValue(settings);
   const placeholderAddr = lang === 'en' ? '[Location]' : '[Adresse]';
 
   const map = {
@@ -171,15 +296,17 @@ export function buildTagValues(event, contact, settings = {}, lang = 'fr') {
     '{{duree}}': formatDuration(start, end),
     '{{adresse}}': event.location || defaultAddr || placeholderAddr,
     '{{motif}}': event.motif || cleanMotifFromTitle(event.title, contact),
-    '{{signature}}': settings.signature || ''
+    '{{signature}}': defaultSig
   };
 
-  for (const a of addrTags) {
-    const key = `{{${a.tag}}}`;
-    if (a.tag === 'adresse') {
-      map[key] = event.location || a.value || defaultAddr || placeholderAddr;
+  for (const item of customTags) {
+    const key = `{{${item.tag}}}`;
+    if (item.type === 'address' && item.tag === 'adresse') {
+      map[key] = event.location || item.value || defaultAddr || placeholderAddr;
+    } else if (item.type === 'signature' && item.tag === 'signature') {
+      map[key] = item.value || defaultSig;
     } else {
-      map[key] = a.value || `[${a.label || a.tag}]`;
+      map[key] = item.value || (item.type === 'signature' ? '' : `[${item.label || item.tag}]`);
     }
   }
 

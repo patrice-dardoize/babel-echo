@@ -72,8 +72,21 @@ export const DEFAULT_TEMPLATES = [
 export const DEFAULT_ADDRESS_TAGS = [
   {
     id: 'addr_default',
+    type: 'address',
     tag: 'adresse',
     label: 'Adresse principale',
+    value: '',
+    isDefault: true
+  }
+];
+
+export const DEFAULT_CUSTOM_TAGS = [
+  ...DEFAULT_ADDRESS_TAGS.map((a) => ({ ...a })),
+  {
+    id: 'sig_default',
+    type: 'signature',
+    tag: 'signature',
+    label: 'Signature principale',
     value: '',
     isDefault: true
   }
@@ -96,6 +109,7 @@ export const DEFAULT_SETTINGS = {
   signature: '',
   defaultAddress: '',
   addressTags: DEFAULT_ADDRESS_TAGS.map((a) => ({ ...a })),
+  customTags: DEFAULT_CUSTOM_TAGS.map((t) => ({ ...t })),
   defaultDurationMin: 60,
   enabledDirectories: { app: true, google: true, phone: true },
   sourcePriority: ['app', 'google', 'phone'],
