@@ -1240,6 +1240,16 @@ a { color: inherit; text-decoration: none; }
   border-color: var(--glass-border);
   color: var(--text-dim);
 }
+.contact-rdv-meta.is-unpaid {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fde68a;
+}
+:root[data-theme="light"] .contact-rdv-meta.is-unpaid {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(217, 119, 6, 0.55);
+  color: #92400e;
+}
 .contact-group-pill {
   display: inline-flex;
   align-items: center;

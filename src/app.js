@@ -164,6 +164,7 @@ const app = {
   contactSourceFilter: 'all', // all | google | phone | app
   contactGoogleGroupFilter: 'all', // all | Google contactGroup resourceName
   contactOnlyActive: false,
+  contactOnlyUnpaid: false,
   contactSearch: '',
   mobContactSearchOpen: false,
   activeTemplateId: null,
@@ -1450,7 +1451,10 @@ function renderShellChrome() {
       const ctx = getContactsFilterContext();
       const medals = ['🥇', '🥈', '🥉'];
       const hasFilterActive =
-        app.contactSourceFilter !== 'all' || app.contactGoogleGroupFilter !== 'all' || app.contactOnlyActive;
+        app.contactSourceFilter !== 'all' ||
+        app.contactGoogleGroupFilter !== 'all' ||
+        app.contactOnlyActive ||
+        app.contactOnlyUnpaid;
       const hasSearchActive = Boolean(app.contactSearch.trim());
       const isFilterDdOpen = app.openDropdown === 'mobContactsFilter';
 
@@ -1466,6 +1470,9 @@ function renderShellChrome() {
       }
       if (app.contactOnlyActive) {
         filterSummaryParts.push(filterSummaryParts.length ? '⚡' : '⚡ Actifs');
+      }
+      if (app.contactOnlyUnpaid) {
+        filterSummaryParts.push(filterSummaryParts.length ? '⏳' : '⏳ Impayés');
       }
       const filterTitle = filterSummaryParts.length
         ? `Filtres actifs : ${filterSummaryParts.join(' · ')}`
@@ -1550,7 +1557,7 @@ function renderShellChrome() {
                         : ''
                     }
                     <div class="mob-dd-divider"></div>
-                    <div class="mob-dd-section-lbl">Activité</div>
+                    <div class="mob-dd-section-lbl">Activité &amp; Paiement</div>
                     <button type="button" data-toggle-contact-active data-keep-dd="1" aria-pressed="${app.contactOnlyActive ? 'true' : 'false'}" class="glass-dd-item mob-dd-row ${app.contactOnlyActive ? 'active' : ''}">
                       <span class="mob-dd-main">
                         <span class="mob-dd-ico" aria-hidden="true">⚡</span>
@@ -1562,6 +1569,19 @@ function renderShellChrome() {
                       <span class="mob-dd-meta">
                         <span class="mob-dd-count">${ctx.recentlyActiveCount}</span>
                         <span class="mob-dd-check">${app.contactOnlyActive ? '✓' : ''}</span>
+                      </span>
+                    </button>
+                    <button type="button" data-toggle-contact-unpaid data-keep-dd="1" aria-pressed="${app.contactOnlyUnpaid ? 'true' : 'false'}" class="glass-dd-item mob-dd-row ${app.contactOnlyUnpaid ? 'active' : ''}">
+                      <span class="mob-dd-main">
+                        <span class="mob-dd-ico" aria-hidden="true">⏳</span>
+                        <span style="min-width:0;">
+                          <span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">RDV non payés</span>
+                          <span style="display:block;font-size:10.5px;opacity:0.75;font-weight:400;">≥ 1 RDV en attente</span>
+                        </span>
+                      </span>
+                      <span class="mob-dd-meta">
+                        <span class="mob-dd-count">${ctx.unpaidContactsCount}</span>
+                        <span class="mob-dd-check">${app.contactOnlyUnpaid ? '✓' : ''}</span>
                       </span>
                     </button>
                     ${
@@ -2206,12 +2226,16 @@ function getContactAppointmentStats(contacts) {
     if (!cid) continue;
     const entry = stats.get(cid) || {
       count: 0,
+      unpaidCount: 0,
       lastPastIso: null,
       lastPastTs: -Infinity,
       nextFutureIso: null,
       nextFutureTs: Infinity
     };
     entry.count += 1;
+    if (!getPaymentDef(getEventPaymentStatus(ev.key)).paid) {
+      entry.unpaidCount += 1;
+    }
     const ts = new Date(ev.start).getTime();
     if (Number.isFinite(ts)) {
       if (ts <= nowMs) {
@@ -2252,6 +2276,11 @@ function formatContactRdvMeta(stat, compact = false) {
       `<span class="contact-rdv-meta is-next">Prochain : <strong>${escapeHtml(fmt(stat.nextFutureIso))}</strong></span>`
     );
   }
+  if (stat.unpaidCount > 0) {
+    pills.push(
+      `<span class="contact-rdv-meta is-unpaid">⏳ <strong>${stat.unpaidCount} impayé${stat.unpaidCount > 1 ? 's' : ''}</strong></span>`
+    );
+  }
   return `<span class="contact-rdv-meta-row">${pills.join('')}</span>`;
 }
 
@@ -2266,9 +2295,12 @@ function getContactsFilterContext() {
   const rdvStatsByContact = getContactAppointmentStats(allMerged);
   const activeMonths = getActiveContactMonths();
   const activeCutoffTs = getActiveContactCutoffDate(activeMonths).getTime();
-  const all = app.contactOnlyActive
-    ? allMerged.filter((c) => isContactRecentlyActive(rdvStatsByContact.get(c.id), activeCutoffTs))
-    : allMerged;
+  const hasUnpaidRdv = (cid) => (rdvStatsByContact.get(cid)?.unpaidCount || 0) > 0;
+  const all = allMerged.filter((c) => {
+    if (app.contactOnlyActive && !isContactRecentlyActive(rdvStatsByContact.get(c.id), activeCutoffTs)) return false;
+    if (app.contactOnlyUnpaid && !hasUnpaidRdv(c.id)) return false;
+    return true;
+  });
 
   const googleContactsInAll = all.filter((c) => c.source === 'google');
   const keptGroupSet = new Set(getEffectiveSelectedGoogleGroupIds());
@@ -2287,7 +2319,7 @@ function getContactsFilterContext() {
   }
   const activeGoogleGroup = googleGroups.find((g) => g.id === app.contactGoogleGroupFilter) || null;
 
-  const scopedBeforeActiveToggle = allMerged.filter((c) => {
+  const matchesDirAndGroup = (c) => {
     if (app.contactSourceFilter !== 'all' && c.source !== app.contactSourceFilter) return false;
     if (app.contactGoogleGroupFilter !== 'all') {
       const isGoogle = c.source === 'google' || c.otherSources?.includes('google');
@@ -2296,9 +2328,13 @@ function getContactsFilterContext() {
       }
     }
     return true;
-  });
-  const recentlyActiveCount = scopedBeforeActiveToggle.filter((c) =>
-    isContactRecentlyActive(rdvStatsByContact.get(c.id), activeCutoffTs)
+  };
+  const scopedByDirAndGroup = allMerged.filter(matchesDirAndGroup);
+  const recentlyActiveCount = scopedByDirAndGroup.filter(
+    (c) => (!app.contactOnlyUnpaid || hasUnpaidRdv(c.id)) && isContactRecentlyActive(rdvStatsByContact.get(c.id), activeCutoffTs)
+  ).length;
+  const unpaidContactsCount = scopedByDirAndGroup.filter(
+    (c) => (!app.contactOnlyActive || isContactRecentlyActive(rdvStatsByContact.get(c.id), activeCutoffTs)) && hasUnpaidRdv(c.id)
   ).length;
 
   const counts = {
@@ -2318,6 +2354,7 @@ function getContactsFilterContext() {
     groupNameMap,
     activeGoogleGroup,
     recentlyActiveCount,
+    unpaidContactsCount,
     counts
   };
 }
@@ -2332,6 +2369,7 @@ function renderContactsView() {
     groupNameMap,
     activeGoogleGroup,
     recentlyActiveCount,
+    unpaidContactsCount,
     counts
   } = getContactsFilterContext();
 
@@ -2412,6 +2450,7 @@ function renderContactsView() {
           .join('')}
         <span style="width:1px;height:18px;background:var(--glass-border);margin:0 2px;display:inline-block;" aria-hidden="true"></span>
         <button type="button" class="glass-btn glass-btn-sm ${app.contactOnlyActive ? 'glass-btn-active' : ''}" data-toggle-contact-active aria-pressed="${app.contactOnlyActive ? 'true' : 'false'}" title="Contacts ayant eu au moins 1 RDV sur les ${activeMonths} derniers mois (configurable dans Paramètres → Répertoires)">⚡ Actifs (${recentlyActiveCount})</button>
+        <button type="button" class="glass-btn glass-btn-sm ${app.contactOnlyUnpaid ? 'glass-btn-active' : ''}" data-toggle-contact-unpaid aria-pressed="${app.contactOnlyUnpaid ? 'true' : 'false'}" title="Contacts ayant au moins 1 rendez-vous non payé">⏳ Impayés (${unpaidContactsCount})</button>
       </div>
       <input id="inp-contact-search" type="search" class="glass-input search-input" value="${escapeHtml(app.contactSearch)}" placeholder="Rechercher nom, numéro…" />
     </div>
@@ -2426,13 +2465,17 @@ function renderContactsView() {
         !filtered.length
           ? `<div class="glass-panel" style="padding:32px;text-align:center;color:var(--text-muted);grid-column:1/-1;display:flex;flex-direction:column;align-items:center;gap:10px;">
               <div>${
-                app.contactOnlyActive
-                  ? `Aucun contact actif (au moins 1 RDV au cours des ${activeMonths} derniers mois) pour ce filtre.`
-                  : 'Aucun contact trouvé.'
+                app.contactOnlyActive && app.contactOnlyUnpaid
+                  ? `Aucun contact actif avec au moins 1 rendez-vous non payé pour ce filtre.`
+                  : app.contactOnlyUnpaid
+                    ? 'Aucun contact avec au moins 1 rendez-vous non payé pour ce filtre.'
+                    : app.contactOnlyActive
+                      ? `Aucun contact actif (au moins 1 RDV au cours des ${activeMonths} derniers mois) pour ce filtre.`
+                      : 'Aucun contact trouvé.'
               }</div>
               ${
-                app.contactOnlyActive
-                  ? `<button type="button" class="glass-btn glass-btn-sm" data-toggle-contact-active>Afficher tous les contacts</button>`
+                app.contactOnlyActive || app.contactOnlyUnpaid
+                  ? `<button type="button" class="glass-btn glass-btn-sm" data-reset-contact-filters>Afficher tous les contacts</button>`
                   : ''
               }
             </div>`
@@ -6298,6 +6341,7 @@ function openCreateContactModal() {
           }
           await saveStore({ pushDrive: false });
           if (app.contactOnlyActive) app.contactOnlyActive = false;
+          if (app.contactOnlyUnpaid) app.contactOnlyUnpaid = false;
           closeModal();
           showToast(`Contact « ${prenom} ${nom} » créé dans Google ✓`);
           renderApp();
@@ -6324,6 +6368,7 @@ function openCreateContactModal() {
         }
         await saveStore();
         if (app.contactOnlyActive) app.contactOnlyActive = false;
+        if (app.contactOnlyUnpaid) app.contactOnlyUnpaid = false;
         closeModal();
         showToast(`Contact « ${prenom} ${nom} » enregistré dans Babel Echo ✓`);
         renderApp();
@@ -6811,12 +6856,20 @@ function bindActiveViewEvents() {
       renderApp();
     };
   });
+  $$('[data-toggle-contact-unpaid]').forEach((btn) => {
+    btn.onclick = (e) => {
+      if (btn.dataset.keepDd === '1') e.stopPropagation();
+      app.contactOnlyUnpaid = !app.contactOnlyUnpaid;
+      renderApp();
+    };
+  });
   $$('[data-reset-contact-filters]').forEach((btn) => {
     btn.onclick = (e) => {
       e.stopPropagation();
       app.contactSourceFilter = 'all';
       app.contactGoogleGroupFilter = 'all';
       app.contactOnlyActive = false;
+      app.contactOnlyUnpaid = false;
       app.openDropdown = null;
       renderApp();
     };
