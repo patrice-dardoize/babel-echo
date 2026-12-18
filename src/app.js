@@ -2720,24 +2720,43 @@ function renderTemplatesView() {
 
         <div class="field-col">
           <span style="color:var(--text-dim);">Cliquer sur un tag ou taper <strong class="mono" style="color:var(--text-main);">@</strong> dans le message pour l’insérer en pastille :</span>
-          <div class="tags-bar">
-            ${getAllDynamicTags(app.settings, getLang())
-              .map((tag) => {
-                const meta = getTagDisplayMeta(tag.key);
-                const chipCls = tag.isAddress
-                  ? 'tag-chip-addr'
-                  : tag.isSignature
-                    ? 'tag-chip-sig'
-                    : tag.isCustom
-                      ? 'tag-chip-custom'
-                      : '';
-                return `
-              <button type="button" class="tag-chip ${chipCls}" data-insert-tag="${escapeHtml(tag.key)}" title="${escapeHtml(tag.key)}">
-                + ${escapeHtml(meta.label)}
-              </button>`;
-              })
-              .join('')}
-          </div>
+          ${(() => {
+            const allTags = getAllDynamicTags(app.settings, getLang());
+            const addrGroup = allTags.filter((tag) => tag.isAddress);
+            const sigGroup = allTags.filter((tag) => tag.isSignature);
+            const otherGroup = allTags.filter((tag) => !tag.isAddress && !tag.isSignature);
+            const renderTagBtn = (tag) => {
+              const meta = getTagDisplayMeta(tag.key);
+              const chipCls = tag.isAddress
+                ? 'tag-chip-addr'
+                : tag.isSignature
+                  ? 'tag-chip-sig'
+                  : tag.isCustom
+                    ? 'tag-chip-custom'
+                    : '';
+              return `
+                <button type="button" class="tag-chip ${chipCls}" data-insert-tag="${escapeHtml(tag.key)}" title="${escapeHtml(tag.key)}">
+                  + ${escapeHtml(meta.label)}
+                </button>`;
+            };
+            const groups = [
+              { label: '📍 Adresses', items: addrGroup },
+              { label: '✍️ Signatures', items: sigGroup },
+              { label: '🏷️ Autres', items: otherGroup }
+            ].filter((g) => g.items.length);
+            return `
+              <div class="tags-groups">
+                ${groups
+                  .map(
+                    (g) => `
+                  <div class="tags-group-row">
+                    <span class="tags-group-lbl">${g.label}</span>
+                    <div class="tags-bar">${g.items.map(renderTagBtn).join('')}</div>
+                  </div>`
+                  )
+                  .join('')}
+              </div>`;
+          })()}
         </div>
 
         <div class="field-col">
