@@ -4156,10 +4156,9 @@ function openCountryCodeModal(initialSearch = '') {
       );
     };
 
-    const freqList = !q ? COUNTRY_DIAL_CODES.filter((c) => c.freq) : [];
     const allSorted = [...COUNTRY_DIAL_CODES]
       .filter(matches)
-      .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+      .sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
 
     const renderRow = (c) => {
       const isAct = c.iso === cur.iso && c.dial === cur.dial;
@@ -4189,13 +4188,6 @@ function openCountryCodeModal(initialSearch = '') {
       <input id="inp-cc-search" type="search" class="glass-input" value="${escapeHtml(searchVal)}" placeholder="Rechercher un pays ou un indicatif (ex. France, +33)…" />
 
       <div class="cc-modal-list">
-        ${
-          freqList.length
-            ? `<div class="cc-section-lbl">Fréquents</div>
-               ${freqList.map(renderRow).join('')}
-               <div class="cc-section-lbl" style="margin-top:8px;">Tous les pays</div>`
-            : ''
-        }
         ${
           allSorted.length
             ? allSorted.map(renderRow).join('')

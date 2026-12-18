@@ -9,7 +9,7 @@ export const COUNTRY_DIAL_CODES = [
   { iso: 'LU', name: 'Luxembourg', dial: '+352', freq: true },
   { iso: 'MC', name: 'Monaco', dial: '+377', freq: true },
   { iso: 'CA', name: 'Canada', dial: '+1', freq: true },
-  { iso: 'RE', name: 'La Réunion', dial: '+262', freq: true },
+  { iso: 'RE', name: 'Réunion', dial: '+262', freq: true },
   { iso: 'GP', name: 'Guadeloupe', dial: '+590', freq: true },
   { iso: 'MQ', name: 'Martinique', dial: '+596', freq: true },
   { iso: 'GF', name: 'Guyane française', dial: '+594', freq: true },
