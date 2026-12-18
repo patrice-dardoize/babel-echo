@@ -106,6 +106,7 @@ export const DEFAULT_SETTINGS = {
   settingsMenuOpen: true,
   horizon: 'week', // 'today' | 'tomorrow' | '3days' | 'week' | '14days'
   defaultCountryCode: '+33',
+  defaultCountryIso: 'FR',
   signature: '',
   defaultAddress: '',
   addressTags: DEFAULT_ADDRESS_TAGS.map((a) => ({ ...a })),

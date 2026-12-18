@@ -43,6 +43,7 @@ import {
   sanitizeAddressTagName,
   sanitizeCustomTagName
 } from './core/templates.js';
+import { COUNTRY_DIAL_CODES, findCountryDial } from './core/countryCodes.js';
 import { buildDemoDataset } from './core/demoData.js';
 import {
   connectGoogle,
@@ -265,6 +266,7 @@ function buildDrivePayload() {
       addressTags: getNormalizedAddressTags(app.settings),
       customTags: getNormalizedCustomTags(app.settings),
       defaultCountryCode: app.settings.defaultCountryCode || '+33',
+      defaultCountryIso: app.settings.defaultCountryIso || 'FR',
       enabledDirectories: getEnabledDirectories(),
       sourcePriority: app.settings.sourcePriority || ['app', 'google', 'phone'],
       selectedGoogleGroupIds: Array.isArray(app.settings.selectedGoogleGroupIds)
@@ -311,6 +313,9 @@ function applyMergedCloudPayload(merged) {
     }
     if (typeof prefs.defaultCountryCode === 'string' && prefs.defaultCountryCode.trim()) {
       app.settings.defaultCountryCode = prefs.defaultCountryCode;
+    }
+    if (typeof prefs.defaultCountryIso === 'string' && prefs.defaultCountryIso.trim()) {
+      app.settings.defaultCountryIso = prefs.defaultCountryIso;
     }
     if (Array.isArray(prefs.customTags) && prefs.customTags.length) {
       app.settings.customTags = getNormalizedCustomTags({
@@ -3234,17 +3239,27 @@ function renderSettingsView() {
           `;
         })()}
 
-        <div class="glass-card settings-subcard">
-          <div class="field-row" style="align-items:center;gap:12px;">
-            <div style="min-width:0;flex:1;">
-              <strong style="font-size:13.5px;">📞 Indicatif pays par défaut</strong>
-              <p class="settings-desc" style="margin-top:3px;">
-                Utilisé automatiquement pour compléter les numéros locaux lors de l’association des contacts et de l’envoi de SMS ou WhatsApp (ex. 06… → <span id="lbl-cc-example">${escapeHtml(app.settings.defaultCountryCode || '+33')}</span> 6…).
-              </p>
+        ${(() => {
+          const curCc = findCountryDial(app.settings.defaultCountryCode, app.settings.defaultCountryIso);
+          return `
+            <div class="glass-card settings-subcard">
+              <div class="field-row" style="align-items:center;gap:12px;">
+                <div style="min-width:0;flex:1;">
+                  <strong style="font-size:13.5px;">📞 Indicatif pays par défaut</strong>
+                  <p class="settings-desc" style="margin-top:3px;">
+                    Utilisé automatiquement pour compléter les numéros locaux lors de l’association des contacts et de l’envoi de SMS ou WhatsApp (ex. 06… → ${escapeHtml(curCc.dial)} 6…).
+                  </p>
+                </div>
+                <button id="btn-pick-cc" type="button" class="glass-btn cc-picker-btn" title="Choisir l'indicatif pays">
+                  <span class="cc-iso-pill mono">${escapeHtml(curCc.iso)}</span>
+                  <span style="font-weight:600;">${escapeHtml(curCc.name)}</span>
+                  <span class="mono" style="opacity:0.88;">${escapeHtml(curCc.dial)}</span>
+                  <span style="opacity:0.7;">▾</span>
+                </button>
+              </div>
             </div>
-            <input id="inp-set-cc" type="text" class="glass-input mono" value="${escapeHtml(app.settings.defaultCountryCode || '+33')}" placeholder="+33" style="width:96px;text-align:center;flex-shrink:0;" aria-label="Indicatif pays par défaut" />
-          </div>
-        </div>
+          `;
+        })()}
       </section>
     `;
   } else if (app.settingsTab === 'matching') {
@@ -4117,6 +4132,112 @@ function openAddressMapModal({ initialAddress = '', onValidate } = {}) {
         loadingOverlay.textContent = `Impossible de charger la carte (${err?.message || 'erreur réseau'}).`;
       }
     });
+}
+
+function openCountryCodeModal(initialSearch = '') {
+  const norm = (s) =>
+    String(s || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+
+  const renderContent = (searchVal = '', focusSearch = false) => {
+    const q = norm(searchVal.trim());
+    const qDigits = q.replace(/^\+/, '');
+    const cur = findCountryDial(app.settings.defaultCountryCode, app.settings.defaultCountryIso);
+
+    const matches = (c) => {
+      if (!q) return true;
+      return (
+        norm(c.name).includes(q) ||
+        norm(c.iso).includes(q) ||
+        c.dial.includes(q) ||
+        c.dial.replace(/^\+/, '').includes(qDigits)
+      );
+    };
+
+    const freqList = !q ? COUNTRY_DIAL_CODES.filter((c) => c.freq) : [];
+    const allSorted = [...COUNTRY_DIAL_CODES]
+      .filter(matches)
+      .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+
+    const renderRow = (c) => {
+      const isAct = c.iso === cur.iso && c.dial === cur.dial;
+      return `
+        <button type="button" class="google-group-row ${isAct ? 'is-selected' : ''}" data-pick-cc-iso="${escapeHtml(c.iso)}" data-pick-cc-dial="${escapeHtml(c.dial)}">
+          <span class="cc-row-left">
+            <span class="cc-iso-pill mono">${escapeHtml(c.iso)}</span>
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(c.name)}</span>
+          </span>
+          <span class="cc-row-right">
+            <span class="mono" style="font-size:12.5px;font-weight:600;opacity:0.92;">${escapeHtml(c.dial)}</span>
+            <span class="gg-check">${isAct ? '✓' : ''}</span>
+          </span>
+        </button>
+      `;
+    };
+
+    const html = `
+      <div class="modal-header">
+        <div>
+          <h3 style="margin:0;font-size:16px;">📞 Indicatif pays par défaut</h3>
+          <p style="margin:3px 0 0;font-size:12px;color:var(--text-dim);">Sélectionnez le pays utilisé par défaut pour les numéros locaux.</p>
+        </div>
+        <button id="btn-cc-close" type="button" class="glass-btn glass-btn-sm" aria-label="Fermer">✕</button>
+      </div>
+
+      <input id="inp-cc-search" type="search" class="glass-input" value="${escapeHtml(searchVal)}" placeholder="Rechercher un pays ou un indicatif (ex. France, +32)…" />
+
+      <div class="cc-modal-list">
+        ${
+          freqList.length
+            ? `<div class="cc-section-lbl">Fréquents</div>
+               ${freqList.map(renderRow).join('')}
+               <div class="cc-section-lbl" style="margin-top:8px;">Tous les pays</div>`
+            : ''
+        }
+        ${
+          allSorted.length
+            ? allSorted.map(renderRow).join('')
+            : `<div style="padding:18px;text-align:center;font-size:12.5px;color:var(--text-dim);">Aucun pays ne correspond à « ${escapeHtml(searchVal)} ».</div>`
+        }
+      </div>
+
+      <div class="btn-row" style="justify-content:flex-end;">
+        <button id="btn-cc-cancel" type="button" class="glass-btn">Fermer</button>
+      </div>
+    `;
+
+    openModal(html);
+
+    $('#btn-cc-close').onclick = () => closeModal();
+    $('#btn-cc-cancel').onclick = () => closeModal();
+
+    const sInp = $('#inp-cc-search');
+    if (sInp) {
+      if (focusSearch) {
+        sInp.focus();
+        sInp.setSelectionRange(sInp.value.length, sInp.value.length);
+      }
+      sInp.oninput = (e) => renderContent(e.target.value, true);
+    }
+
+    $$('[data-pick-cc-iso]').forEach((b) => {
+      b.onclick = async () => {
+        const iso = b.dataset.pickCcIso;
+        const dial = b.dataset.pickCcDial;
+        const picked = COUNTRY_DIAL_CODES.find((c) => c.iso === iso);
+        app.settings.defaultCountryCode = dial;
+        app.settings.defaultCountryIso = iso;
+        await saveSettings({ pushCloud: true });
+        closeModal();
+        showToast(`Indicatif défini : ${picked ? `${picked.name} (${dial})` : dial} ✓`);
+        renderApp();
+      };
+    });
+  };
+
+  renderContent(initialSearch, true);
 }
 
 function openConfirmDeleteTagModal(target) {
@@ -7985,30 +8106,9 @@ function bindActiveViewEvents() {
     };
   }
 
-  const inpSetCc = $('#inp-set-cc');
-  if (inpSetCc) {
-    let ccSaveTimer = null;
-    const persistDefaultCc = async ({ normalizeInput = false } = {}) => {
-      clearTimeout(ccSaveTimer);
-      ccSaveTimer = null;
-      const rawCc = (inpSetCc.value ?? app.settings.defaultCountryCode ?? '+33').trim();
-      const nextCc = rawCc || '+33';
-      const exEl = $('#lbl-cc-example');
-      if (exEl) exEl.textContent = nextCc;
-      if (normalizeInput && inpSetCc.value !== nextCc) inpSetCc.value = nextCc;
-      if (nextCc === (app.settings.defaultCountryCode || '+33')) return;
-      app.settings.defaultCountryCode = nextCc;
-      await saveSettings({ pushCloud: true });
-    };
-    const scheduleCcSave = () => {
-      const exEl = $('#lbl-cc-example');
-      if (exEl) exEl.textContent = inpSetCc.value.trim() || '+33';
-      clearTimeout(ccSaveTimer);
-      ccSaveTimer = setTimeout(() => persistDefaultCc({ normalizeInput: false }), 450);
-    };
-    inpSetCc.addEventListener('input', scheduleCcSave);
-    inpSetCc.addEventListener('change', () => persistDefaultCc({ normalizeInput: true }));
-    inpSetCc.addEventListener('blur', () => persistDefaultCc({ normalizeInput: true }));
+  const btnPickCc = $('#btn-pick-cc');
+  if (btnPickCc) {
+    btnPickCc.onclick = () => openCountryCodeModal();
   }
 
   const btnBio = $('#btn-setup-bio');

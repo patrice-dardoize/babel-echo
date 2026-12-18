@@ -1,4 +1,4 @@
-const CACHE_NAME = 'babel-echo-v1.8.30';
+const CACHE_NAME = 'babel-echo-v1.8.31';
 const APP_SHELL = [
   './',
   './index.html',
@@ -19,6 +19,7 @@ const APP_SHELL = [
   './src/core/crypto.js',
   './src/core/qr.js',
   './src/core/contacts.js',
+  './src/core/countryCodes.js',
   './src/core/matcher.js',
   './src/core/templates.js',
   './src/core/demoData.js',
