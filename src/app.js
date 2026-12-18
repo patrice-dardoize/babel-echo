@@ -4141,7 +4141,7 @@ function openCountryCodeModal(initialSearch = '') {
       .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase();
 
-  const renderContent = (searchVal = '', focusSearch = false) => {
+  const renderContent = (searchVal = '', focusSearch = false, scrollToSelected = false) => {
     const q = norm(searchVal.trim());
     const qDigits = q.replace(/^\+/, '');
     const cur = findCountryDial(app.settings.defaultCountryCode, app.settings.defaultCountryIso);
@@ -4206,12 +4206,25 @@ function openCountryCodeModal(initialSearch = '') {
     $('#btn-cc-cancel').onclick = () => closeModal();
 
     const sInp = $('#inp-cc-search');
+    if (sInp && focusSearch) {
+      sInp.focus();
+      sInp.setSelectionRange(sInp.value.length, sInp.value.length);
+    }
     if (sInp) {
-      if (focusSearch) {
-        sInp.focus();
-        sInp.setSelectionRange(sInp.value.length, sInp.value.length);
-      }
-      sInp.oninput = (e) => renderContent(e.target.value, true);
+      sInp.oninput = (e) => renderContent(e.target.value, true, false);
+    }
+
+    if (scrollToSelected) {
+      requestAnimationFrame(() => {
+        const listEl = document.querySelector('.cc-modal-list');
+        const activeRow = listEl?.querySelector('.google-group-row.is-selected');
+        if (listEl && activeRow) {
+          listEl.scrollTop = Math.max(
+            0,
+            activeRow.offsetTop - listEl.offsetTop - (listEl.clientHeight - activeRow.offsetHeight) / 2
+          );
+        }
+      });
     }
 
     $$('[data-pick-cc-iso]').forEach((b) => {
@@ -4229,7 +4242,7 @@ function openCountryCodeModal(initialSearch = '') {
     });
   };
 
-  renderContent(initialSearch, true);
+  renderContent(initialSearch, !isMobileViewport(), true);
 }
 
 function openConfirmDeleteTagModal(target) {
