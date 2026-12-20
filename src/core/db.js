@@ -76,7 +76,8 @@ export const DEFAULT_ADDRESS_TAGS = [
     tag: 'adresse',
     label: 'Adresse principale',
     value: '',
-    isDefault: true
+    isDefault: true,
+    weekdays: []
   }
 ];
 
@@ -112,6 +113,7 @@ export const DEFAULT_SETTINGS = {
   addressTags: DEFAULT_ADDRESS_TAGS.map((a) => ({ ...a })),
   customTags: DEFAULT_CUSTOM_TAGS.map((t) => ({ ...t })),
   defaultDurationMin: 60,
+  closedWeekdays: [6, 0], // JS getDay() values (0=Dim..6=Sam) where no RDV are taken
   enabledDirectories: { app: true, google: true, phone: true },
   sourcePriority: ['app', 'google', 'phone'],
   selectedGoogleGroupIds: null, // null = all Google contact groups kept; string[] = explicit subset

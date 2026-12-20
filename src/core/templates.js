@@ -111,13 +111,25 @@ export function getNormalizedCustomTags(settings = {}) {
     }
     seenTags.add(candidate);
 
+    const cleanWeekdays =
+      type === 'address' && Array.isArray(raw?.weekdays)
+        ? Array.from(
+            new Set(
+              raw.weekdays
+                .map((d) => Number(d))
+                .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+            )
+          )
+        : [];
+
     return {
       id: raw?.id || `${type}_${idx + 1}`,
       type,
       tag: candidate,
       label: String(raw?.label || fallbackLabel).trim() || fallbackLabel,
       value: String(raw?.value ?? '').trim(),
-      isDefault: type === 'address' || type === 'signature' ? Boolean(raw?.isDefault) : false
+      isDefault: type === 'address' || type === 'signature' ? Boolean(raw?.isDefault) : false,
+      ...(type === 'address' ? { weekdays: cleanWeekdays } : {})
     };
   });
 
@@ -130,7 +142,8 @@ export function getNormalizedCustomTags(settings = {}) {
       tag: seenTags.has('adresse') ? 'adresse_1' : 'adresse',
       label: 'Adresse principale',
       value: String(settings.defaultAddress || '').trim(),
-      isDefault: true
+      isDefault: true,
+      weekdays: []
     };
     seenTags.add(defAddr.tag);
     normalized.unshift(defAddr);
@@ -188,6 +201,28 @@ export function getDefaultAddressValue(settings = {}) {
   const tags = getNormalizedAddressTags(settings);
   const def = tags.find((a) => a.isDefault) || tags[0];
   return def?.value || settings.defaultAddress || '';
+}
+
+export function getAddressTagForDate(settings = {}, dateOrIso = null) {
+  const dt =
+    dateOrIso instanceof Date
+      ? dateOrIso
+      : typeof dateOrIso === 'string' && /^\d{4}-\d{2}-\d{2}/.test(dateOrIso)
+        ? new Date(
+            Number(dateOrIso.slice(0, 4)),
+            Number(dateOrIso.slice(5, 7)) - 1,
+            Number(dateOrIso.slice(8, 10))
+          )
+        : new Date();
+  const dow = dt.getDay();
+  const closed = Array.isArray(settings.closedWeekdays) ? settings.closedWeekdays : [6, 0];
+  const tags = getNormalizedAddressTags(settings);
+  const byDay = !closed.includes(dow)
+    ? tags.find((a) => Array.isArray(a.weekdays) && a.weekdays.includes(dow) && a.value)
+    : null;
+  if (byDay) return { tag: byDay, matchedByDay: true, dow };
+  const def = tags.find((a) => a.isDefault && a.value) || tags.find((a) => a.value) || null;
+  return { tag: def, matchedByDay: false, dow };
 }
 
 export function getDefaultSignatureValue(settings = {}) {

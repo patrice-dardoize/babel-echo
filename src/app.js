@@ -32,6 +32,7 @@ import {
   buildWhatsAppUrl,
   cleanMotifFromTitle,
   escapeHtml,
+  getAddressTagForDate,
   getAllDynamicTags,
   getDefaultAddressValue,
   getDefaultSignatureValue,
@@ -143,12 +144,113 @@ function getSettingsTopics() {
     { id: 'storage', icon: '💾', label: t('settingsNavStorage') },
     { id: 'calendar', icon: '📅', label: t('settingsNavCalendar') },
     { id: 'directories', icon: '👥', label: t('settingsNavDirectories') },
-    { id: 'matching', icon: '🔗', label: t('settingsNavMatching') },
+    { id: 'matching', icon: '🏷️', label: t('settingsNavMatching') },
     { id: 'appearance', icon: '🎨', label: t('settingsNavAppearance') },
     { id: 'install', icon: '📲', label: t('settingsNavInstall') },
     { id: 'security', icon: '🛡', label: t('settingsNavSecurity') },
     { id: 'about', icon: 'ℹ', label: t('settingsNavAbout') }
   ];
+}
+
+const WEEKDAY_DEFS = [
+  { id: 1, short: 'Lun', letter: 'L', label: 'Lundi' },
+  { id: 2, short: 'Mar', letter: 'M', label: 'Mardi' },
+  { id: 3, short: 'Mer', letter: 'M', label: 'Mercredi' },
+  { id: 4, short: 'Jeu', letter: 'J', label: 'Jeudi' },
+  { id: 5, short: 'Ven', letter: 'V', label: 'Vendredi' },
+  { id: 6, short: 'Sam', letter: 'S', label: 'Samedi' },
+  { id: 0, short: 'Dim', letter: 'D', label: 'Dimanche' }
+];
+
+function toLocalIsoDate(dt) {
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function parseLocalIsoDate(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+  if (!m) {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  }
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+}
+
+function addLocalDays(dt, days) {
+  return new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + days);
+}
+
+function startOfWeekMonday(dt) {
+  const day = dt.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  return addLocalDays(dt, diff);
+}
+
+function getClosedWeekdays() {
+  const raw = Array.isArray(app.settings.closedWeekdays) ? app.settings.closedWeekdays : [6, 0];
+  const unique = Array.from(
+    new Set(raw.map((d) => Number(d)).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))
+  );
+  return unique.length >= 7 ? unique.slice(0, 6) : unique;
+}
+
+function isWeekdayClosed(dow) {
+  return getClosedWeekdays().includes(dow);
+}
+
+function isDateClosed(dt) {
+  return isWeekdayClosed(dt.getDay());
+}
+
+function getOpenWeekdays() {
+  const open = WEEKDAY_DEFS.filter((w) => !isWeekdayClosed(w.id));
+  return open.length ? open : [WEEKDAY_DEFS[0]];
+}
+
+function snapToOpenDate(dt, preferDir = 1) {
+  let cur = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
+  const step = preferDir < 0 ? -1 : 1;
+  for (let i = 0; i < 7; i++) {
+    if (!isDateClosed(cur)) return cur;
+    cur = addLocalDays(cur, step);
+  }
+  return cur;
+}
+
+function stepOpenDay(dt, dir) {
+  const step = dir < 0 ? -1 : 1;
+  let cur = addLocalDays(dt, step);
+  for (let i = 0; i < 7; i++) {
+    if (!isDateClosed(cur)) return cur;
+    cur = addLocalDays(cur, step);
+  }
+  return cur;
+}
+
+function snapOpenDateInSameWeek(dt) {
+  if (!isDateClosed(dt)) return dt;
+  const ws = startOfWeekMonday(dt);
+  const openInWeek = Array.from({ length: 7 }, (_, i) => addLocalDays(ws, i)).filter((d) => !isDateClosed(d));
+  if (!openInWeek.length) return dt;
+  const tMs = dt.getTime();
+  return openInWeek.find((d) => d.getTime() >= tMs) || openInWeek[openInWeek.length - 1];
+}
+
+function getAddressOwnerForWeekday(dow, excludeTagId = null) {
+  if (isWeekdayClosed(dow)) return null;
+  return (
+    getNormalizedAddressTags(app.settings).find(
+      (a) => a.id !== excludeTagId && Array.isArray(a.weekdays) && a.weekdays.includes(dow)
+    ) || null
+  );
+}
+
+function formatOpenWeekdaysSummary(weekdays) {
+  const list = Array.isArray(weekdays) ? weekdays : [];
+  const ordered = WEEKDAY_DEFS.filter((w) => list.includes(w.id) && !isWeekdayClosed(w.id));
+  return ordered.length ? ordered.map((w) => w.short).join(', ') : '';
 }
 
 const app = {
@@ -158,6 +260,8 @@ const app = {
   settingsTab: 'google', // google | appearance | calendar | directories | matching | storage | install | security | about
   openDropdown: null, // 'theme' | 'lang' | 'accent' | null
   bingImageUrl: null,
+  agendaView: 'week', // 'day' | 'week' | 'month'
+  agendaDate: toLocalIsoDate(new Date()),
   filterStatus: 'all', // all | to_prepare | prepared | verify | sent
   search: '',
   mobRelanceSearchOpen: false,
@@ -276,6 +380,7 @@ function buildDrivePayload() {
       activeContactMonths: getActiveContactMonths(),
       horizon: app.settings.horizon || 'week',
       defaultDurationMin: app.settings.defaultDurationMin || 60,
+      closedWeekdays: getClosedWeekdays(),
       lang: app.settings.lang || 'auto',
       uiStyle: app.settings.uiStyle === 'classic' ? 'classic' : 'modern',
       theme: app.settings.theme || 'auto',
@@ -362,6 +467,12 @@ function applyMergedCloudPayload(merged) {
     }
     if (prefs.horizon) app.settings.horizon = prefs.horizon;
     if (prefs.defaultDurationMin) app.settings.defaultDurationMin = prefs.defaultDurationMin;
+    if (Array.isArray(prefs.closedWeekdays)) {
+      const cleanClosed = Array.from(
+        new Set(prefs.closedWeekdays.map((d) => Number(d)).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))
+      );
+      app.settings.closedWeekdays = cleanClosed.length >= 7 ? cleanClosed.slice(0, 6) : cleanClosed;
+    }
     if (prefs.lang) {
       app.settings.lang = prefs.lang;
       setLang(app.settings.lang);
@@ -926,10 +1037,10 @@ async function syncAllWithGoogle({ interactive = false, onProgress = null } = {}
       detail: `Calendrier actif : « ${activeCal.summary} »${uploadedLocalCount > 0 ? ` · ${uploadedLocalCount} RDV local transféré` : ''}`
     });
 
-    // 3. Fetch events from the single active synced calendar (past 365d for Contacts history + 16d ahead)
+    // 3. Fetch events from the single active synced calendar (past 365d for Contacts history + 180d ahead for Agenda)
     report({ index: 2, state: 'active', badge: 'Chargement…' });
     app.store.googleEventsCache = await fetchUpcomingGoogleEvents([activeCal], {
-      daysAhead: 16,
+      daysAhead: 180,
       daysBack: Math.max(365, getActiveContactMonths() * 31)
     });
     const startTodayMs = new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate()).getTime();
@@ -1058,12 +1169,7 @@ function getSecurityHeaderBadge() {
   };
 }
 
-function renderShellChrome() {
-  $('#brand-title').textContent = t('appTitle');
-  $('#brand-subtitle').textContent = t('appSubtitle');
-  $('#lbl-nav-title').textContent = t('navTitle');
-
-  // Liquid Glass Period Dropdown (Full button on Desktop, Duration Icon on Mobile)
+function renderHorizonDropdownHtml({ compact = false, align = 'right', inMobHeader = false } = {}) {
   const horizonOpts = [
     ['today', t('horizonToday'), 'Auj'],
     ['tomorrow', t('horizonTomorrow'), '1j'],
@@ -1072,35 +1178,35 @@ function renderShellChrome() {
     ['14days', t('horizon14Days'), '14j']
   ];
   const curOpt = horizonOpts.find((x) => x[0] === app.settings.horizon) || horizonOpts[3];
-  const hWrap = $('#topbar-horizon-dd');
-  if (hWrap) {
-    const mobile = isMobileViewport();
-    const triggerHtml = mobile
-      ? `
-        <button type="button" data-dd-toggle="horizon" class="mob-horizon-icon-btn" title="${escapeHtml(curOpt[1])}" aria-label="${escapeHtml(curOpt[1])}">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="4" width="18" height="18" rx="2"/>
-            <line x1="16" y1="2" x2="16" y2="6"/>
-            <line x1="8" y1="2" x2="8" y2="6"/>
-            <line x1="3" y1="10" x2="21" y2="10"/>
-            <polyline points="12 13 12 16 14.5 17.5"/>
-          </svg>
-          <span class="mob-horizon-badge">${escapeHtml(curOpt[2])}</span>
-        </button>`
-      : `
-        <button type="button" data-dd-toggle="horizon" class="glass-dd-btn" style="padding:7px 11px;font-size:12.5px;min-width:158px;" title="Période de référence">
-          <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;opacity:0.85;"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(curOpt[1])}</span>
-          </span>
-          <span style="opacity:0.75;">▾</span>
-        </button>`;
+  const isOpen = app.openDropdown === 'horizon';
+  const triggerHtml = compact
+    ? `
+      <button type="button" data-dd-toggle="horizon" class="${inMobHeader ? 'mob-horizon-icon-btn mob-hdr-horizon-btn' : 'mob-horizon-icon-btn'}" title="Période : ${escapeHtml(curOpt[1])}" aria-label="Période : ${escapeHtml(curOpt[1])}" aria-expanded="${isOpen ? 'true' : 'false'}">
+        <svg width="${inMobHeader ? 15 : 17}" height="${inMobHeader ? 15 : 17}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="18" rx="2"/>
+          <line x1="16" y1="2" x2="16" y2="6"/>
+          <line x1="8" y1="2" x2="8" y2="6"/>
+          <line x1="3" y1="10" x2="21" y2="10"/>
+          <polyline points="12 13 12 16 14.5 17.5"/>
+        </svg>
+        <span class="mob-horizon-badge">${escapeHtml(curOpt[2])}</span>
+      </button>`
+    : `
+      <button type="button" data-dd-toggle="horizon" class="glass-dd-btn" style="padding:7px 11px;font-size:12.5px;min-width:158px;" title="Période des relances" aria-expanded="${isOpen ? 'true' : 'false'}">
+        <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;opacity:0.85;"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(curOpt[1])}</span>
+        </span>
+        <span style="opacity:0.75;">▾</span>
+      </button>`;
 
-    hWrap.innerHTML = `
+  const menuPos = align === 'left' ? 'left:0;right:auto;' : 'left:auto;right:0;';
+  return `
+    <div class="glass-dd">
       ${triggerHtml}
       ${
-        app.openDropdown === 'horizon'
-          ? `<div class="glass-dd-menu" style="left:auto;right:0;min-width:180px;">
+        isOpen
+          ? `<div class="glass-dd-menu" style="${menuPos}min-width:184px;">
               ${horizonOpts
                 .map(
                   ([val, lbl]) => `
@@ -1112,8 +1218,13 @@ function renderShellChrome() {
             </div>`
           : ''
       }
-    `;
-  }
+    </div>`;
+}
+
+function renderShellChrome() {
+  $('#brand-title').textContent = t('appTitle');
+  $('#brand-subtitle').textContent = t('appSubtitle');
+  $('#lbl-nav-title').textContent = t('navTitle');
 
   // Brand App Icon overlay badge (☰ burger when menu closed/collapsed; ‹ on desktop or ✕ on mobile when open)
   const brandBtn = $('#btn-brand-home');
@@ -1262,6 +1373,7 @@ function renderShellChrome() {
 
     mobWrap.classList.toggle('hidden', isMobMenuOpen);
     const isRelancesMobile = isMobileViewport() && app.nav === 'relances';
+    const isAgendaMobile = isMobileViewport() && app.nav === 'agenda';
     const isContactsMobile = isMobileViewport() && app.nav === 'contacts';
     const isMatchingTagsMobile = isMobileViewport() && app.nav === 'settings' && app.settingsTab === 'matching';
     const mobSettingsBadge =
@@ -1286,7 +1398,56 @@ function renderShellChrome() {
       ${mobHeaderRightHtml}
     `;
 
-    if (isMatchingTagsMobile) {
+    if (isAgendaMobile) {
+      const agendaViewOpts = [
+        { id: 'day', label: 'Jour' },
+        { id: 'week', label: 'Semaine' },
+        { id: 'month', label: 'Mois' }
+      ];
+      const activeAv = agendaViewOpts.find((o) => o.id === app.agendaView) || agendaViewOpts[1];
+      const isAvDdOpen = app.openDropdown === 'mobAgendaView';
+      mobileHeaderInnerHtml = `
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;flex-shrink:0;">
+          <span class="nav-icon">${curIcon}</span>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(curLabel)}</span>
+        </div>
+        <div class="mob-header-actions">
+          <div class="glass-dd">
+            <button
+              type="button"
+              data-dd-toggle="mobAgendaView"
+              class="glass-btn mob-hdr-btn mob-hdr-filter-pill"
+              aria-label="Affichage du calendrier : ${escapeHtml(activeAv.label)}"
+              aria-expanded="${isAvDdOpen ? 'true' : 'false'}"
+            >
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(activeAv.label)}</span>
+              <span style="opacity:0.75;flex-shrink:0;font-size:10px;" aria-hidden="true">▾</span>
+            </button>
+            ${
+              isAvDdOpen
+                ? `<div class="glass-dd-menu mob-contacts-dd-menu" style="left:auto;right:0;min-width:170px;">
+                    <div class="mob-dd-section-lbl">Affichage</div>
+                    ${agendaViewOpts
+                      .map((opt) => {
+                        const isAct = app.agendaView === opt.id;
+                        return `
+                          <button type="button" data-agenda-view="${opt.id}" class="glass-dd-item mob-dd-row ${isAct ? 'active' : ''}">
+                            <span class="mob-dd-main">
+                              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(opt.label)}</span>
+                            </span>
+                            <span class="mob-dd-meta">
+                              <span class="mob-dd-check">${isAct ? '✓' : ''}</span>
+                            </span>
+                          </button>`;
+                      })
+                      .join('')}
+                  </div>`
+                : ''
+            }
+          </div>
+        </div>
+      `;
+    } else if (isMatchingTagsMobile) {
       const allCustom = getNormalizedCustomTags(app.settings);
       const addrCount = allCustom.filter((x) => x.type === 'address').length;
       const sigCount = allCustom.filter((x) => x.type === 'signature').length;
@@ -1379,6 +1540,7 @@ function renderShellChrome() {
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(curLabel)}</span>
         </div>
         <div class="mob-header-actions">
+          ${renderHorizonDropdownHtml({ compact: true, align: 'right', inMobHeader: true })}
           <div class="glass-dd">
             <button
               type="button"
@@ -1851,9 +2013,10 @@ function renderRelancesView() {
       </button>
     </div>
 
-    <!-- Compact Search + Batch Prepare Bar -->
+    <!-- Compact Period + Search + Batch Prepare Bar -->
     <div class="glass-panel toolbar">
-      <div class="toolbar-group" style="flex:1;min-width:180px;">
+      <div class="toolbar-group" style="flex:1;min-width:220px;">
+        ${renderHorizonDropdownHtml({ compact: false, align: 'left' })}
         <input id="inp-relance-search" type="search" class="glass-input search-input" style="flex:1;max-width:340px;" value="${escapeHtml(app.search)}" placeholder="${escapeHtml(t('searchPlaceholder'))}" />
       </div>
 
@@ -2064,147 +2227,427 @@ function renderAgendaPaymentDropdown(eventKey, compact = false) {
 }
 
 function renderAgendaView() {
-  const activeCal = getActiveCalendar();
-  const items = getEnrichedEvents({ respectHorizon: true });
+  const items = getEnrichedEvents({ respectHorizon: false });
   const viewMode = app.settings.viewMode || 'cards';
+  const view = app.agendaView || 'week'; // 'day' | 'week' | 'month'
+  const locale = getLang() === 'en' ? 'en-GB' : 'fr-FR';
+  const todayDate = new Date();
+  const todayLocal = new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate());
+  const todayIso = toLocalIsoDate(todayLocal);
 
-  // Group by YYYY-MM-DD
-  const groups = new Map();
+  const rawAnchorDate = parseLocalIsoDate(app.agendaDate || todayIso);
+  const anchorDate =
+    view === 'week'
+      ? snapOpenDateInSameWeek(rawAnchorDate)
+      : snapToOpenDate(rawAnchorDate, 1);
+  const anchorIso = toLocalIsoDate(anchorDate);
+  const openWeekdays = getOpenWeekdays();
+  const dowMetaById = new Map(WEEKDAY_DEFS.map((w) => [w.id, w]));
+
+  const eventsByDate = new Map();
   for (const item of items) {
     const d = new Date(item.event.start);
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    if (!groups.has(key)) {
-      const label = new Intl.DateTimeFormat(getLang() === 'en' ? 'en-GB' : 'fr-FR', {
-        weekday: 'long',
-        day: 'numeric',
-        month: 'long'
-      }).format(d);
-      groups.set(key, { label, items: [] });
+    if (Number.isNaN(d.getTime())) continue;
+    const key = toLocalIsoDate(d);
+    if (!eventsByDate.has(key)) eventsByDate.set(key, []);
+    eventsByDate.get(key).push(item);
+  }
+  eventsByDate.forEach((arr) =>
+    arr.sort((a, b) => new Date(a.event.start).getTime() - new Date(b.event.start).getTime())
+  );
+
+  const fmtFullDay = (dt) =>
+    new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(dt);
+  const fmtShortDay = (dt) =>
+    new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short' }).format(dt);
+  const fmtMonthYear = (dt) =>
+    new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' }).format(dt);
+  const fmtTime = (iso) =>
+    new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
+
+  const renderAgendaItemCard = ({ event, contact, status }) => {
+    const startT = fmtTime(event.start);
+    const endT = fmtTime(event.end);
+    const isPayOpen = app.openDropdown === `pay::${event.key}`;
+    const openCls = isPayOpen ? 'has-open-dd' : '';
+
+    if (viewMode === 'compact') {
+      return `
+        <div class="glass-card glass-card-hover agenda-compact-row ${openCls}">
+          <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap;min-width:0;">
+            <span class="time-chip mono">${startT} – ${endT}</span>
+            <strong style="font-size:13.5px;">${escapeHtml(event.title)}</strong>
+            ${event.source === 'local' ? '<span style="color:var(--accent-amber);font-size:11.5px;font-weight:600;">Local</span>' : ''}
+          </div>
+          <div class="rdv-actions-group">
+            ${renderAgendaPaymentDropdown(event.key, true)}
+            ${
+              contact
+                ? `${renderSourcePill(contact.source)} <span class="hide-mobile" style="font-size:12px;color:var(--text-muted);">${escapeHtml(getContactDisplayName(contact))}</span>`
+                : `<button type="button" class="glass-btn glass-btn-sm" data-link-event="${escapeHtml(event.key)}">⚠ ${t('btnLinkContact')}</button>`
+            }
+            <button type="button" class="glass-btn glass-btn-sm" data-edit-event="${escapeHtml(event.key)}" title="Modifier ou supprimer ce rendez-vous">✏️</button>
+            ${
+              contact
+                ? `<button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-open-sms-modal="${escapeHtml(event.key)}" title="${status === 'sent' ? 'Relancé ✓' : 'SMS'}">💬</button>`
+                : ''
+            }
+          </div>
+        </div>
+      `;
     }
-    groups.get(key).items.push(item);
+
+    if (viewMode === 'cards' || isMobileViewport()) {
+      return `
+        <article class="glass-card glass-card-hover agenda-card ${openCls}">
+          <div style="display:flex;flex-direction:column;gap:7px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span class="time-chip mono">${startT} – ${endT}</span>
+                <span style="font-size:11.5px;color:var(--text-dim);">
+                  ${escapeHtml(event.calendarName || 'Agenda')}${event.source === 'local' ? ' · <span style="color:var(--accent-amber);font-weight:600;">Local</span>' : ''}
+                </span>
+              </div>
+              ${renderAgendaPaymentDropdown(event.key, false)}
+            </div>
+            <div style="font-weight:700;font-size:14.5px;">${escapeHtml(event.title)}</div>
+            ${event.location ? `<div style="font-size:12px;color:var(--text-muted);">📍 ${escapeHtml(event.location)}</div>` : ''}
+          </div>
+
+          <div class="contact-card-actions">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              ${
+                contact
+                  ? `${renderSourcePill(contact.source)} <span style="font-size:12.5px;">${escapeHtml(getContactDisplayName(contact))}</span>`
+                  : `<button type="button" class="glass-btn glass-btn-sm" data-link-event="${escapeHtml(event.key)}">⚠ ${t('btnLinkContact')}</button>`
+              }
+            </div>
+            <div class="rdv-actions-group">
+              <button type="button" class="glass-btn glass-btn-sm" data-edit-event="${escapeHtml(event.key)}" title="Modifier ou supprimer ce rendez-vous">✏️ Modifier</button>
+              ${
+                contact
+                  ? `<button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-open-sms-modal="${escapeHtml(event.key)}">💬 ${status === 'sent' ? 'Relancé ✓' : 'SMS'}</button>`
+                  : ''
+              }
+            </div>
+          </div>
+        </article>
+      `;
+    }
+
+    return `
+      <div class="glass-card glass-card-hover agenda-event-row ${openCls}">
+        <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+          <div class="time-chip mono" style="text-align:center;">
+            ${startT}<br><span style="font-size:10.5px;opacity:0.8;">${endT}</span>
+          </div>
+          <div style="min-width:0;">
+            <div style="font-weight:700;font-size:14.5px;">${escapeHtml(event.title)}</div>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
+              ${event.location ? `📍 ${escapeHtml(event.location)} · ` : ''}${escapeHtml(event.calendarName || 'Agenda')}
+              ${event.source === 'local' ? ' · <span style="color:var(--accent-amber);font-weight:600;">Local</span>' : ''}
+            </div>
+          </div>
+        </div>
+
+        <div class="rdv-actions-group">
+          ${renderAgendaPaymentDropdown(event.key, false)}
+          ${
+            contact
+              ? `${renderSourcePill(contact.source)} <span style="font-size:12.5px;">${escapeHtml(getContactDisplayName(contact))}</span>`
+              : `<button type="button" class="glass-btn glass-btn-sm" data-link-event="${escapeHtml(event.key)}">⚠ ${t('btnLinkContact')}</button>`
+          }
+          <button type="button" class="glass-btn glass-btn-sm" data-edit-event="${escapeHtml(event.key)}" title="Modifier ou supprimer ce rendez-vous">✏️ Modifier</button>
+          ${
+            contact
+              ? `<button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-open-sms-modal="${escapeHtml(event.key)}">💬 ${status === 'sent' ? 'Relancé ✓' : 'SMS'}</button>`
+              : ''
+          }
+        </div>
+      </div>
+    `;
+  };
+
+  const isMob = isMobileViewport();
+  let periodTitle = '';
+  let periodCount = 0;
+  let bodyHtml = '';
+
+  if (view === 'day') {
+    periodTitle = isMob ? fmtShortDay(anchorDate) : fmtFullDay(anchorDate);
+    const dayItems = eventsByDate.get(anchorIso) || [];
+    periodCount = dayItems.length;
+    bodyHtml = dayItems.length
+      ? `<div class="agenda-day-group"><div class="agenda-grid-${viewMode}">${dayItems.map(renderAgendaItemCard).join('')}</div></div>`
+      : `<div class="glass-panel" style="padding:34px 20px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:8px;">
+          <div style="font-size:24px;">📅</div>
+          <div style="font-weight:700;font-size:14px;">Aucun rendez-vous le ${escapeHtml(fmtFullDay(anchorDate))}</div>
+          <div style="font-size:12px;color:var(--text-dim);">Cliquez sur <strong>+</strong> en bas à droite pour planifier un rendez-vous.</div>
+        </div>`;
+  } else if (view === 'week') {
+    const weekStart = startOfWeekMonday(anchorDate);
+    const allWeekDays = Array.from({ length: 7 }, (_, i) => addLocalDays(weekStart, i));
+    const weekDays = allWeekDays.filter((d) => !isDateClosed(d));
+    const visCols = weekDays.length || 1;
+    const firstVis = weekDays[0] || allWeekDays[0];
+    const lastVis = weekDays[weekDays.length - 1] || allWeekDays[6];
+    const sameMonth = firstVis.getMonth() === lastVis.getMonth();
+    const mFmt = (dt) => new Intl.DateTimeFormat(locale, { month: 'short' }).format(dt);
+    periodTitle =
+      firstVis.getTime() === lastVis.getTime()
+        ? fmtShortDay(firstVis)
+        : sameMonth
+          ? `${firstVis.getDate()} – ${lastVis.getDate()} ${new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' }).format(lastVis)}`
+          : `${firstVis.getDate()} ${mFmt(firstVis)} – ${lastVis.getDate()} ${mFmt(lastVis)} ${lastVis.getFullYear()}`;
+    periodCount = weekDays.reduce((acc, d) => acc + (eventsByDate.get(toLocalIsoDate(d)) || []).length, 0);
+
+    if (isMob) {
+      const stripHtml = `
+        <div class="glass-panel agenda-mob-strip" style="--agenda-cols:${visCols};margin-bottom:12px;">
+          ${weekDays
+            .map((d) => {
+              const iso = toLocalIsoDate(d);
+              const evts = eventsByDate.get(iso) || [];
+              const isToday = iso === todayIso;
+              const isSel = iso === anchorIso;
+              const dm = dowMetaById.get(d.getDay());
+              return `
+                <button type="button" data-agenda-select-day="${iso}" class="agenda-mob-day-btn ${isSel ? 'is-selected' : ''}">
+                  <span class="agenda-day-dow">${visCols <= 5 ? dm.short : dm.letter}</span>
+                  <span class="agenda-day-num ${isToday ? 'is-today' : isSel ? 'is-selected' : ''}">${d.getDate()}</span>
+                  <span class="agenda-dots-row">
+                    ${evts
+                      .slice(0, 3)
+                      .map((it) => {
+                        const paid = getPaymentDef(getEventPaymentStatus(it.event.key)).paid;
+                        return `<span class="agenda-dot ${paid ? '' : 'is-pending'}"></span>`;
+                      })
+                      .join('')}
+                  </span>
+                </button>`;
+            })
+            .join('')}
+        </div>`;
+      const nonEmptyDays = weekDays.filter((d) => (eventsByDate.get(toLocalIsoDate(d)) || []).length > 0);
+      const listHtml = nonEmptyDays.length
+        ? nonEmptyDays
+            .map((d) => {
+              const iso = toLocalIsoDate(d);
+              const evts = eventsByDate.get(iso) || [];
+              const isToday = iso === todayIso;
+              return `
+                <section class="agenda-day-group">
+                  <button type="button" data-agenda-jump-day="${iso}" class="agenda-day-header" style="display:flex;align-items:center;gap:8px;background:transparent;border:0;padding:0;cursor:pointer;text-align:left;">
+                    <span>${escapeHtml(fmtFullDay(d))}</span>
+                    ${isToday ? '<span class="state-badge sent" style="font-size:10px;padding:1px 7px;">Aujourd’hui</span>' : ''}
+                  </button>
+                  <div class="agenda-grid-${viewMode}">${evts.map(renderAgendaItemCard).join('')}</div>
+                </section>`;
+            })
+            .join('')
+        : `<div class="glass-panel" style="padding:26px;text-align:center;font-size:13px;color:var(--text-muted);">Aucun rendez-vous sur cette semaine.</div>`;
+      bodyHtml = `${stripHtml}${listHtml}`;
+    } else {
+      bodyHtml = `
+        <div class="agenda-week-grid" style="--agenda-cols:${visCols};">
+          ${weekDays
+            .map((d) => {
+              const iso = toLocalIsoDate(d);
+              const evts = eventsByDate.get(iso) || [];
+              const isToday = iso === todayIso;
+              const isSel = iso === anchorIso;
+              const dm = dowMetaById.get(d.getDay());
+              return `
+                <div class="agenda-week-col ${isToday ? 'is-today' : ''}">
+                  <button type="button" data-agenda-jump-day="${iso}" class="agenda-week-col-head" title="Afficher la journée du ${escapeHtml(fmtFullDay(d))}">
+                    <span class="agenda-day-dow">${dm.short}</span>
+                    <span class="agenda-day-num ${isToday ? 'is-today' : isSel ? 'is-selected' : ''}">${d.getDate()}</span>
+                  </button>
+                  <div style="display:flex;flex-direction:column;gap:6px;flex:1;">
+                    ${
+                      evts.length
+                        ? evts
+                            .map(({ event, contact }) => {
+                              const pDef = getPaymentDef(getEventPaymentStatus(event.key));
+                              const startT = fmtTime(event.start);
+                              return `
+                                <button type="button" data-edit-event="${escapeHtml(event.key)}" class="agenda-week-evt ${pDef.paid ? '' : 'is-pending'}" title="${escapeHtml(startT)} · ${escapeHtml(event.title)} (${escapeHtml(pDef.label)})">
+                                  <div class="agenda-week-evt-top">
+                                    <span>${escapeHtml(startT)}</span>
+                                    <span title="${escapeHtml(pDef.label)}">${pDef.icon}</span>
+                                  </div>
+                                  <div class="agenda-week-evt-title">${escapeHtml(event.title)}</div>
+                                  ${
+                                    contact
+                                      ? `<div class="agenda-week-evt-sub">${escapeHtml(getContactDisplayName(contact))}</div>`
+                                      : `<div class="agenda-week-evt-sub" style="color:var(--accent-amber);">⚠ À associer</div>`
+                                  }
+                                </button>`;
+                            })
+                            .join('')
+                        : `<div style="font-size:11px;color:var(--text-dim);text-align:center;padding:16px 0;opacity:0.5;">—</div>`
+                    }
+                  </div>
+                </div>`;
+            })
+            .join('')}
+        </div>`;
+    }
+  } else {
+    // Month view
+    periodTitle = fmtMonthYear(anchorDate);
+    const firstOfMonth = new Date(anchorDate.getFullYear(), anchorDate.getMonth(), 1);
+    const gridStart = startOfWeekMonday(firstOfMonth);
+    const lastOfMonth = new Date(anchorDate.getFullYear(), anchorDate.getMonth() + 1, 0);
+    const totalCells = Math.ceil(((lastOfMonth - gridStart) / 86400000 + 1) / 7) * 7;
+    const rawCells = Array.from({ length: Math.max(35, totalCells) }, (_, i) => addLocalDays(gridStart, i));
+    const visibleCells = [];
+    for (let i = 0; i < rawCells.length; i += 7) {
+      const row = rawCells.slice(i, i + 7).filter((d) => !isDateClosed(d));
+      if (row.some((d) => d.getMonth() === anchorDate.getMonth())) {
+        visibleCells.push(...row);
+      }
+    }
+    const monthCols = openWeekdays.length || 1;
+    periodCount = items.filter(({ event }) => {
+      const d = new Date(event.start);
+      return (
+        !Number.isNaN(d.getTime()) &&
+        d.getFullYear() === anchorDate.getFullYear() &&
+        d.getMonth() === anchorDate.getMonth() &&
+        !isDateClosed(d)
+      );
+    }).length;
+
+    if (isMob) {
+      const selectedDayItems = eventsByDate.get(anchorIso) || [];
+      bodyHtml = `
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <div class="glass-panel" style="padding:8px;">
+            <div class="agenda-month-grid" style="--agenda-cols:${monthCols};">
+              ${openWeekdays.map((w) => `<div class="agenda-month-dow">${monthCols <= 5 ? w.short : w.letter}</div>`).join('')}
+              ${visibleCells
+                .map((d) => {
+                  const iso = toLocalIsoDate(d);
+                  const inMonth = d.getMonth() === anchorDate.getMonth();
+                  const isToday = iso === todayIso;
+                  const isSel = iso === anchorIso;
+                  const evts = eventsByDate.get(iso) || [];
+                  return `
+                    <button type="button" data-agenda-select-day="${iso}" class="agenda-mob-day-btn ${isSel ? 'is-selected' : ''} ${!inMonth ? 'is-outside' : ''}">
+                      <span class="agenda-day-num ${isToday ? 'is-today' : isSel ? 'is-selected' : ''}" style="width:26px;height:26px;font-size:12px;">${d.getDate()}</span>
+                      <span class="agenda-dots-row">
+                        ${evts
+                          .slice(0, 3)
+                          .map((it) => {
+                            const paid = getPaymentDef(getEventPaymentStatus(it.event.key)).paid;
+                            return `<span class="agenda-dot ${paid ? '' : 'is-pending'}"></span>`;
+                          })
+                          .join('')}
+                      </span>
+                    </button>`;
+                })
+                .join('')}
+            </div>
+          </div>
+          <section class="agenda-day-group">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <span class="agenda-day-header" style="margin:0;">${escapeHtml(fmtFullDay(anchorDate))}</span>
+              <span style="font-size:11.5px;color:var(--text-dim);">${selectedDayItems.length} RDV</span>
+            </div>
+            ${
+              selectedDayItems.length
+                ? `<div class="agenda-grid-${viewMode}">${selectedDayItems.map(renderAgendaItemCard).join('')}</div>`
+                : `<div class="glass-card" style="padding:16px;text-align:center;font-size:12.5px;color:var(--text-dim);">Aucun rendez-vous ce jour.</div>`
+            }
+          </section>
+        </div>`;
+    } else {
+      bodyHtml = `
+        <div class="glass-panel" style="padding:12px;">
+          <div class="agenda-month-grid" style="--agenda-cols:${monthCols};">
+            ${openWeekdays.map((w) => `<div class="agenda-month-dow">${w.short}</div>`).join('')}
+            ${visibleCells
+              .map((d) => {
+                const iso = toLocalIsoDate(d);
+                const inMonth = d.getMonth() === anchorDate.getMonth();
+                const isToday = iso === todayIso;
+                const isSel = iso === anchorIso;
+                const evts = eventsByDate.get(iso) || [];
+                const visible = evts.slice(0, 3);
+                const extra = evts.length - visible.length;
+                return `
+                  <div data-agenda-jump-day="${iso}" class="agenda-month-cell ${!inMonth ? 'is-outside' : ''} ${isToday ? 'is-today' : ''} ${isSel ? 'is-selected' : ''}">
+                    <div style="display:flex;align-items:center;justify-content:space-between;">
+                      <span class="agenda-day-num ${isToday ? 'is-today' : ''}" style="width:24px;height:24px;font-size:11.5px;">${d.getDate()}</span>
+                      ${evts.length ? `<span style="font-size:10.5px;color:var(--text-dim);">${evts.length}</span>` : ''}
+                    </div>
+                    <div style="display:flex;flex-direction:column;gap:3px;min-width:0;">
+                      ${visible
+                        .map(({ event }) => {
+                          const pDef = getPaymentDef(getEventPaymentStatus(event.key));
+                          const startT = fmtTime(event.start);
+                          return `
+                            <button type="button" data-edit-event="${escapeHtml(event.key)}" data-stop-day="1" class="agenda-month-pill ${pDef.paid ? '' : 'is-pending'}" title="${escapeHtml(startT)} · ${escapeHtml(event.title)} (${escapeHtml(pDef.label)})">
+                              <strong style="flex-shrink:0;">${escapeHtml(startT)}</strong>
+                              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(event.title)}</span>
+                            </button>`;
+                        })
+                        .join('')}
+                      ${extra > 0 ? `<span style="font-size:10.5px;font-weight:600;padding:0 4px;color:var(--text-dim);">+${extra} autre${extra > 1 ? 's' : ''}</span>` : ''}
+                    </div>
+                  </div>`;
+              })
+              .join('')}
+          </div>
+        </div>`;
+    }
   }
 
+  const prevLbl = view === 'day' ? 'Jour précédent' : view === 'week' ? 'Semaine précédente' : 'Mois précédent';
+  const nextLbl = view === 'day' ? 'Jour suivant' : view === 'week' ? 'Semaine suivante' : 'Mois suivant';
+  const todayOpenForDay = toLocalIsoDate(snapToOpenDate(todayLocal, 1));
+  const isOnToday =
+    view === 'day'
+      ? anchorIso === todayOpenForDay
+      : view === 'week'
+        ? toLocalIsoDate(startOfWeekMonday(anchorDate)) === toLocalIsoDate(startOfWeekMonday(todayLocal))
+        : anchorDate.getFullYear() === todayLocal.getFullYear() &&
+          anchorDate.getMonth() === todayLocal.getMonth();
+
+  const toolbarHtml = isMob
+    ? `
+      <div class="glass-panel agenda-mob-toolbar">
+        <button type="button" data-agenda-today class="glass-btn glass-btn-sm" style="${isOnToday ? 'opacity:0.72;' : ''}" title="Revenir à aujourd’hui">Aujourd’hui</button>
+        <div class="agenda-mob-toolbar-nav">
+          <button type="button" data-agenda-nav="-1" class="glass-btn glass-btn-sm" aria-label="${prevLbl}" title="${prevLbl}" style="padding:3px 9px;">‹</button>
+          <span class="agenda-period-title" style="font-size:12.5px;text-align:center;flex:1;">${escapeHtml(periodTitle)}</span>
+          <button type="button" data-agenda-nav="1" class="glass-btn glass-btn-sm" aria-label="${nextLbl}" title="${nextLbl}" style="padding:3px 9px;">›</button>
+        </div>
+      </div>`
+    : `
+      <div class="glass-panel agenda-cal-toolbar">
+        <div class="agenda-cal-nav">
+          <button type="button" data-agenda-today class="glass-btn glass-btn-sm" style="${isOnToday ? 'opacity:0.75;' : ''}" title="Revenir à la date du jour">Aujourd’hui</button>
+          <div class="agenda-nav-arrows">
+            <button type="button" data-agenda-nav="-1" class="glass-btn" aria-label="${prevLbl}" title="${prevLbl}">‹</button>
+            <button type="button" data-agenda-nav="1" class="glass-btn" aria-label="${nextLbl}" title="${nextLbl}">›</button>
+          </div>
+          <h2 class="agenda-period-title">${escapeHtml(periodTitle)}</h2>
+          <span class="agenda-count-chip">${periodCount} RDV</span>
+        </div>
+        <div class="agenda-view-seg" role="group" aria-label="Vue du calendrier">
+          <button type="button" data-agenda-view="day" class="${view === 'day' ? 'is-active' : ''}">Jour</button>
+          <button type="button" data-agenda-view="week" class="${view === 'week' ? 'is-active' : ''}">Semaine</button>
+          <button type="button" data-agenda-view="month" class="${view === 'month' ? 'is-active' : ''}">Mois</button>
+        </div>
+      </div>`;
+
   return `
+    ${toolbarHtml}
     <div class="view-scroll-pane">
       <div class="has-fab-space">
-      ${
-        !groups.size
-          ? `<div class="glass-panel" style="padding:34px;text-align:center;color:var(--text-muted);">${t('noAppointments')}</div>`
-          : Array.from(groups.values())
-              .map(
-                (g) => `
-            <section class="agenda-day-group">
-              <div class="agenda-day-header">${escapeHtml(g.label)}</div>
-              <div class="agenda-grid-${viewMode}">
-                ${g.items
-                  .map(({ event, contact, status }) => {
-                    const startT = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(new Date(event.start));
-                    const endT = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(new Date(event.end));
-                    const isPayOpen = app.openDropdown === `pay::${event.key}`;
-                    const openCls = isPayOpen ? 'has-open-dd' : '';
-
-                    if (viewMode === 'compact') {
-                      return `
-                        <div class="glass-card glass-card-hover agenda-compact-row ${openCls}">
-                          <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap;min-width:0;">
-                            <span class="time-chip mono">${startT} – ${endT}</span>
-                            <strong style="font-size:13.5px;">${escapeHtml(event.title)}</strong>
-                            ${event.source === 'local' ? '<span style="color:var(--accent-amber);font-size:11.5px;font-weight:600;">Local</span>' : ''}
-                          </div>
-                          <div class="rdv-actions-group">
-                            ${renderAgendaPaymentDropdown(event.key, true)}
-                            ${
-                              contact
-                                ? `${renderSourcePill(contact.source)} <span class="hide-mobile" style="font-size:12px;color:var(--text-muted);">${escapeHtml(getContactDisplayName(contact))}</span>`
-                                : `<button type="button" class="glass-btn glass-btn-sm" data-link-event="${escapeHtml(event.key)}">⚠ ${t('btnLinkContact')}</button>`
-                            }
-                            <button type="button" class="glass-btn glass-btn-sm" data-edit-event="${escapeHtml(event.key)}" title="Modifier ou supprimer ce rendez-vous">✏️</button>
-                            ${
-                              contact
-                                ? `<button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-open-sms-modal="${escapeHtml(event.key)}" title="${status === 'sent' ? 'Relancé ✓' : 'SMS'}">💬</button>`
-                                : ''
-                            }
-                          </div>
-                        </div>
-                      `;
-                    }
-
-                    if (viewMode === 'cards') {
-                      return `
-                        <article class="glass-card glass-card-hover agenda-card ${openCls}">
-                          <div style="display:flex;flex-direction:column;gap:7px;">
-                            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                                <span class="time-chip mono">${startT} – ${endT}</span>
-                                <span style="font-size:11.5px;color:var(--text-dim);">
-                                  ${escapeHtml(event.calendarName || 'Agenda')}${event.source === 'local' ? ' · <span style="color:var(--accent-amber);font-weight:600;">Local</span>' : ''}
-                                </span>
-                              </div>
-                              ${renderAgendaPaymentDropdown(event.key, false)}
-                            </div>
-                            <div style="font-weight:700;font-size:14.5px;">${escapeHtml(event.title)}</div>
-                            ${event.location ? `<div style="font-size:12px;color:var(--text-muted);">📍 ${escapeHtml(event.location)}</div>` : ''}
-                          </div>
-
-                          <div class="contact-card-actions">
-                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                              ${
-                                contact
-                                  ? `${renderSourcePill(contact.source)} <span style="font-size:12.5px;">${escapeHtml(getContactDisplayName(contact))}</span>`
-                                  : `<button type="button" class="glass-btn glass-btn-sm" data-link-event="${escapeHtml(event.key)}">⚠ ${t('btnLinkContact')}</button>`
-                              }
-                            </div>
-                            <div class="rdv-actions-group">
-                              <button type="button" class="glass-btn glass-btn-sm" data-edit-event="${escapeHtml(event.key)}" title="Modifier ou supprimer ce rendez-vous">✏️ Modifier</button>
-                              ${
-                                contact
-                                  ? `<button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-open-sms-modal="${escapeHtml(event.key)}">💬 ${status === 'sent' ? 'Relancé ✓' : 'SMS'}</button>`
-                                  : ''
-                              }
-                            </div>
-                          </div>
-                        </article>
-                      `;
-                    }
-
-                    return `
-                      <div class="glass-card glass-card-hover agenda-event-row ${openCls}">
-                        <div style="display:flex;align-items:center;gap:12px;min-width:0;">
-                          <div class="time-chip mono" style="text-align:center;">
-                            ${startT}<br><span style="font-size:10.5px;opacity:0.8;">${endT}</span>
-                          </div>
-                          <div style="min-width:0;">
-                            <div style="font-weight:700;font-size:14.5px;">${escapeHtml(event.title)}</div>
-                            <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
-                              ${event.location ? `📍 ${escapeHtml(event.location)} · ` : ''}${escapeHtml(event.calendarName || 'Agenda')}
-                              ${event.source === 'local' ? ' · <span style="color:var(--accent-amber);font-weight:600;">Local</span>' : ''}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div class="rdv-actions-group">
-                          ${renderAgendaPaymentDropdown(event.key, false)}
-                          ${
-                            contact
-                              ? `${renderSourcePill(contact.source)} <span style="font-size:12.5px;">${escapeHtml(getContactDisplayName(contact))}</span>`
-                              : `<button type="button" class="glass-btn glass-btn-sm" data-link-event="${escapeHtml(event.key)}">⚠ ${t('btnLinkContact')}</button>`
-                          }
-                          <button type="button" class="glass-btn glass-btn-sm" data-edit-event="${escapeHtml(event.key)}" title="Modifier ou supprimer ce rendez-vous">✏️ Modifier</button>
-                          ${
-                            contact
-                              ? `<button type="button" class="glass-btn glass-btn-sm glass-btn-primary" data-open-sms-modal="${escapeHtml(event.key)}">💬 ${status === 'sent' ? 'Relancé ✓' : 'SMS'}</button>`
-                              : ''
-                          }
-                        </div>
-                      </div>
-                    `;
-                  })
-                  .join('')}
-              </div>
-            </section>`
-              )
-              .join('')
-      }
+        ${bodyHtml}
       </div>
     </div>
   `;
@@ -3154,6 +3597,45 @@ function renderSettingsView() {
             </div>`
           }
         </div>
+
+        ${(() => {
+          const closedDefs = WEEKDAY_DEFS.filter((w) => isWeekdayClosed(w.id));
+          const openCount = 7 - closedDefs.length;
+          const summaryText = closedDefs.length
+            ? `Jours masqués : ${closedDefs.map((w) => w.label).join(', ')} (${openCount} jour${openCount > 1 ? 's' : ''} affiché${openCount > 1 ? 's' : ''} / semaine).`
+            : 'Tous les jours de la semaine sont affichés (7 j / 7).';
+          return `
+            <div class="glass-card settings-subcard">
+              <div>
+                <strong style="font-size:13.5px;">🚫 Jours sans rendez-vous</strong>
+                <p style="font-size:12px;color:var(--text-muted);margin:4px 0 0;line-height:1.45;">Sélectionnez les jours où vous ne prenez pas de rendez-vous : ils seront masqués dans la navigation, les vues Semaine et Mois, ainsi que dans les tags d’adresse.</p>
+              </div>
+              <div class="closed-days-grid" role="group" aria-label="Jours sans rendez-vous">
+                ${WEEKDAY_DEFS.map((w) => {
+                  const isClosed = isWeekdayClosed(w.id);
+                  return `
+                    <button
+                      type="button"
+                      data-toggle-closed-day="${w.id}"
+                      aria-pressed="${isClosed ? 'true' : 'false'}"
+                      title="${isClosed ? `${w.label} masqué (cliquer pour réafficher)` : `Masquer le ${w.label.toLowerCase()}`}"
+                      class="closed-day-btn ${isClosed ? 'is-closed' : ''}"
+                    >
+                      <span class="closed-day-lbl">${w.short}</span>
+                      <span class="closed-day-state">${isClosed ? '✕' : '✓'}</span>
+                    </button>`;
+                }).join('')}
+              </div>
+              <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding-top:8px;border-top:1px solid var(--glass-border);font-size:12px;color:var(--text-dim);">
+                <span>${escapeHtml(summaryText)}</span>
+                ${
+                  closedDefs.length
+                    ? `<button type="button" id="btn-reset-closed-days" style="font-size:12px;font-weight:600;color:var(--pill-active-text);background:transparent;border:0;cursor:pointer;padding:0;">Tout réafficher</button>`
+                    : ''
+                }
+              </div>
+            </div>`;
+        })()}
       </section>
     `;
   } else if (app.settingsTab === 'directories') {
@@ -3327,7 +3809,7 @@ function renderSettingsView() {
       <section class="settings-screen settings-screen-tags">
         <div class="tags-screen-head">
           <div>
-            <h2 class="panel-title">🔗 ${escapeHtml(t('settingsMatchingTitle'))}</h2>
+            <h2 class="panel-title">🏷️ ${escapeHtml(t('settingsMatchingTitle'))}</h2>
             <p class="panel-sub">${escapeHtml(t('settingsMatchingSub'))}</p>
           </div>
 
@@ -3417,6 +3899,46 @@ function renderSettingsView() {
                     }
                   </label>
                 </div>
+                ${
+                  isAddr
+                    ? (() => {
+                        const assignedDays = Array.isArray(item.weekdays) ? item.weekdays : [];
+                        const openDays = getOpenWeekdays();
+                        const assignedSummary = formatOpenWeekdaysSummary(assignedDays);
+                        return `
+                          <div class="addr-days-block">
+                            <div class="addr-days-head">
+                              <span style="color:var(--text-dim);">Jours de rendez-vous associés</span>
+                              <span style="color:${assignedSummary ? 'var(--accent-emerald, #34d399)' : 'var(--text-dim)'};font-weight:${assignedSummary ? '600' : '400'};">
+                                ${assignedSummary ? escapeHtml(assignedSummary) : 'Aucun jour spécifique'}
+                              </span>
+                            </div>
+                            <div class="addr-days-grid" style="--addr-cols:${openDays.length};" role="group" aria-label="Jours associés à ${escapeHtml(item.label || item.tag)}">
+                              ${openDays
+                                .map((w) => {
+                                  const isAssigned = assignedDays.includes(w.id);
+                                  const otherOwner = !isAssigned ? getAddressOwnerForWeekday(w.id, item.id) : null;
+                                  const title = isAssigned
+                                    ? `Retirer ${w.label.toLowerCase()} de « ${item.label || item.tag} »`
+                                    : otherOwner
+                                      ? `Actuellement associé à « ${otherOwner.label || otherOwner.tag} » — cliquer pour associer à « ${item.label || item.tag} »`
+                                      : `Associer ${w.label.toLowerCase()} à « ${item.label || item.tag} »`;
+                                  return `
+                                    <button
+                                      type="button"
+                                      data-tag-day-id="${escapeHtml(item.id)}"
+                                      data-tag-day="${w.id}"
+                                      aria-pressed="${isAssigned ? 'true' : 'false'}"
+                                      title="${escapeHtml(title)}"
+                                      class="addr-day-btn ${isAssigned ? 'is-assigned' : otherOwner ? 'is-other-assigned' : ''}"
+                                    >${w.short}</button>`;
+                                })
+                                .join('')}
+                            </div>
+                          </div>`;
+                      })()
+                    : ''
+                }
               </div>`;
                   })
                   .join('')
@@ -4332,8 +4854,8 @@ function openNewTagModal(draftInit = null) {
         ? 'other'
         : 'address';
   const draft = draftInit
-    ? { ...draftInit }
-    : { type: initType, label: '', value: '' };
+    ? { ...draftInit, weekdays: Array.isArray(draftInit.weekdays) ? [...draftInit.weekdays] : [] }
+    : { type: initType, label: '', value: '', weekdays: [] };
 
   const renderCreateTagModal = () => {
     const isAddr = draft.type === 'address';
@@ -4400,6 +4922,41 @@ function openNewTagModal(draftInit = null) {
           }
         </label>
 
+        ${
+          isAddr
+            ? (() => {
+                const openDays = getOpenWeekdays();
+                const assignedSummary = formatOpenWeekdaysSummary(draft.weekdays);
+                return `
+                  <div class="field-col" style="gap:6px;">
+                    <div class="addr-days-head">
+                      <span class="field-label" style="margin:0;">Jours de rendez-vous associés (optionnel)</span>
+                      <span style="color:var(--text-dim);">${assignedSummary ? escapeHtml(assignedSummary) : 'Aucun'}</span>
+                    </div>
+                    <div class="addr-days-grid" style="--addr-cols:${openDays.length};" role="group" aria-label="Jours associés à cette adresse">
+                      ${openDays
+                        .map((w) => {
+                          const isAssigned = draft.weekdays.includes(w.id);
+                          const otherOwner = !isAssigned ? getAddressOwnerForWeekday(w.id) : null;
+                          const title = otherOwner
+                            ? `Actuellement sur « ${otherOwner.label || otherOwner.tag} » — cliquer pour réattribuer`
+                            : w.label;
+                          return `
+                            <button
+                              type="button"
+                              data-nt-day="${w.id}"
+                              aria-pressed="${isAssigned ? 'true' : 'false'}"
+                              title="${escapeHtml(title)}"
+                              class="addr-day-btn ${isAssigned ? 'is-assigned' : otherOwner ? 'is-other-assigned' : ''}"
+                            >${w.short}</button>`;
+                        })
+                        .join('')}
+                    </div>
+                  </div>`;
+              })()
+            : ''
+        }
+
         <div class="btn-row" style="justify-content:flex-end;">
           <button id="btn-nt-cancel" type="button" class="glass-btn">Annuler</button>
           <button type="submit" class="glass-btn glass-btn-primary">✓ Créer le tag</button>
@@ -4421,6 +4978,17 @@ function openNewTagModal(draftInit = null) {
       b.onclick = () => {
         syncDraft();
         draft.type = b.dataset.ntType;
+        renderCreateTagModal();
+      };
+    });
+
+    $$('[data-nt-day]').forEach((b) => {
+      b.onclick = () => {
+        syncDraft();
+        const dow = Number(b.dataset.ntDay);
+        const idx = draft.weekdays.indexOf(dow);
+        if (idx >= 0) draft.weekdays.splice(idx, 1);
+        else draft.weekdays.push(dow);
         renderCreateTagModal();
       };
     });
@@ -4471,13 +5039,25 @@ function openNewTagModal(draftInit = null) {
       let slug = prefix;
       let suffix = 2;
       while (used.has(slug)) slug = `${prefix}_${suffix++}`;
+      const cleanWeekdays =
+        draft.type === 'address'
+          ? draft.weekdays.filter((d) => !isWeekdayClosed(d))
+          : [];
+      if (draft.type === 'address' && cleanWeekdays.length) {
+        existing.forEach((item) => {
+          if (item.type === 'address' && Array.isArray(item.weekdays)) {
+            item.weekdays = item.weekdays.filter((d) => !cleanWeekdays.includes(d));
+          }
+        });
+      }
       existing.push({
         id: `${draft.type}_${Date.now()}`,
         type: draft.type,
         tag: slug,
         label: cleanLabel,
         value: draft.value.trim(),
-        isDefault: false
+        isDefault: false,
+        ...(draft.type === 'address' ? { weekdays: cleanWeekdays } : {})
       });
       app.settings.customTags = existing;
       if (app.tagFilterType !== 'all' && app.tagFilterType !== draft.type) {
@@ -5482,11 +6062,12 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
     ? calendars.find((c) => c.id === existingEv.calendarId) || getActiveCalendar() || calendars[0]
     : getActiveCalendar() || calendars[0];
 
-  const startRef = isEdit ? new Date(existingEv.start) : new Date(Date.now() + 86400000);
-  const yyyy = startRef.getFullYear();
-  const mm = String(startRef.getMonth() + 1).padStart(2, '0');
-  const dd = String(startRef.getDate()).padStart(2, '0');
-  const defaultDate = `${yyyy}-${mm}-${dd}`;
+  const defaultCreateDate =
+    app.nav === 'agenda'
+      ? snapToOpenDate(parseLocalIsoDate(app.agendaDate), 1)
+      : snapToOpenDate(new Date(), 1);
+  const startRef = isEdit ? new Date(existingEv.start) : defaultCreateDate;
+  const defaultDate = toLocalIsoDate(startRef);
   const defaultTime = isEdit
     ? `${String(startRef.getHours()).padStart(2, '0')}:${String(startRef.getMinutes()).padStart(2, '0')}`
     : '10:00';
@@ -5508,7 +6089,18 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
     : preContact
       ? `Rendez-vous — ${`${preContact.prenom} ${preContact.nom}`.trim()}`
       : '';
-  const initialLocation = isEdit ? existingEv.location || '' : getDefaultAddressValue(app.settings);
+  const initAddrInfo = !isEdit ? getAddressTagForDate(app.settings, defaultDate) : null;
+  const initialLocation = isEdit
+    ? existingEv.location || ''
+    : initAddrInfo?.tag?.value || getDefaultAddressValue(app.settings);
+  const formatAutoAddrHint = (info) => {
+    if (!info || !info.tag) return '';
+    if (info.matchedByDay) {
+      const dowLbl = (WEEKDAY_DEFS.find((w) => w.id === info.dow)?.label || '').toLowerCase();
+      return `✨ Auto (${dowLbl} → ${info.tag.label || info.tag.tag})`;
+    }
+    return info.tag.value ? '★ Adresse par défaut' : '';
+  };
   const initialDesc = isEdit ? existingEv.description || '' : '';
   let pickedPayStatus = isEdit ? getEventPaymentStatus(existingEv.key) : 'pending';
 
@@ -5587,8 +6179,15 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
         </div>
       </div>
 
+      <div id="rdv-date-closed-warn" class="rdv-date-warn ${isDateClosed(parseLocalIsoDate(defaultDate)) ? '' : 'hidden'}">
+        ⚠️ Ce jour est configuré comme jour sans rendez-vous dans Paramètres → Calendrier.
+      </div>
+
       <label class="field-col">
-        <span>Adresse / Lieu</span>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;">
+          <span>Adresse / Lieu</span>
+          <span id="rdv-addr-auto-hint" class="rdv-addr-auto-hint">${!isEdit ? escapeHtml(formatAutoAddrHint(initAddrInfo)) : ''}</span>
+        </div>
         ${(() => {
           const filledAddrs = getNormalizedAddressTags(app.settings).filter((a) => a.value);
           if (!filledAddrs.length) return '';
@@ -5597,18 +6196,18 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
             <select id="rdv-location-preset" class="glass-select" style="margin-bottom:4px;">
               <option value="" ${!matchedPreset ? 'selected' : ''}>— Choisir un lieu prédéfini (tags d'adresse) ou saisir ci-dessous —</option>
               ${filledAddrs
-                .map(
-                  (a) =>
-                    `<option value="${escapeHtml(a.value)}" ${matchedPreset?.id === a.id ? 'selected' : ''}>📍 ${escapeHtml(a.label || a.tag)} — ${escapeHtml(a.value)}</option>`
-                )
+                .map((a) => {
+                  const daysTxt = formatOpenWeekdaysSummary(a.weekdays);
+                  return `<option value="${escapeHtml(a.value)}" ${matchedPreset?.id === a.id ? 'selected' : ''}>📍 ${escapeHtml(a.label || a.tag)}${daysTxt ? ` (${escapeHtml(daysTxt)})` : ''} — ${escapeHtml(a.value)}</option>`;
+                })
                 .join('')}
             </select>
             <div class="tags-bar" style="margin-bottom:4px;">
               ${filledAddrs
-                .map(
-                  (a) =>
-                    `<button type="button" class="tag-chip tag-chip-addr ${a.value === initialLocation ? 'glass-btn-active' : ''}" data-fill-rdv-addr="${escapeHtml(a.value)}" title="${escapeHtml(a.value)}">📍 ${escapeHtml(a.label || a.tag)}</button>`
-                )
+                .map((a) => {
+                  const daysTxt = formatOpenWeekdaysSummary(a.weekdays);
+                  return `<button type="button" class="tag-chip tag-chip-addr ${a.value === initialLocation ? 'glass-btn-active' : ''}" data-fill-rdv-addr="${escapeHtml(a.value)}" title="${escapeHtml(a.value)}">📍 ${escapeHtml(a.label || a.tag)}${daysTxt ? ` <span style="opacity:0.75;font-size:10.5px;">(${escapeHtml(daysTxt)})</span>` : ''}</button>`;
+                })
                 .join('')}
             </div>`;
         })()}
@@ -5701,6 +6300,10 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
 
   const locInput = $('#rdv-location');
   const locPreset = $('#rdv-location-preset');
+  const locAutoHint = $('#rdv-addr-auto-hint');
+  const dateInp = $('#rdv-date');
+  const dateWarn = $('#rdv-date-closed-warn');
+  let locationManuallyEdited = isEdit;
   const syncLocPresetUi = () => {
     locInput.parentElement?.classList.toggle('has-value', locInput.value.length > 0);
     const curVal = locInput.value.trim();
@@ -5715,20 +6318,49 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
   if (locPreset) {
     locPreset.onchange = () => {
       if (locPreset.value) {
+        locationManuallyEdited = true;
+        if (locAutoHint) locAutoHint.textContent = '';
         locInput.value = locPreset.value;
         syncLocPresetUi();
       }
     };
   }
-  locInput.oninput = syncLocPresetUi;
-  attachAddressAutocomplete(locInput, { onSelect: syncLocPresetUi });
+  locInput.oninput = () => {
+    locationManuallyEdited = true;
+    if (locAutoHint) locAutoHint.textContent = '';
+    syncLocPresetUi();
+  };
+  attachAddressAutocomplete(locInput, {
+    onSelect: () => {
+      locationManuallyEdited = true;
+      if (locAutoHint) locAutoHint.textContent = '';
+      syncLocPresetUi();
+    }
+  });
 
   $$('[data-fill-rdv-addr]').forEach((btn) => {
     btn.onclick = () => {
+      locationManuallyEdited = true;
+      if (locAutoHint) locAutoHint.textContent = '';
       locInput.value = btn.dataset.fillRdvAddr;
       syncLocPresetUi();
     };
   });
+
+  if (dateInp) {
+    dateInp.onchange = () => {
+      const pickedIso = dateInp.value;
+      if (!pickedIso) return;
+      const pickedDt = parseLocalIsoDate(pickedIso);
+      if (dateWarn) dateWarn.classList.toggle('hidden', !isDateClosed(pickedDt));
+      if (!isEdit && !locationManuallyEdited) {
+        const info = getAddressTagForDate(app.settings, pickedDt);
+        locInput.value = info?.tag?.value || getDefaultAddressValue(app.settings);
+        syncLocPresetUi();
+        if (locAutoHint) locAutoHint.textContent = formatAutoAddrHint(info);
+      }
+    };
+  }
 
   const delBtn = $('#btn-delete-rdv');
   if (delBtn && isEdit) {
@@ -5988,6 +6620,9 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
       }
 
       await saveStore();
+      if (app.nav === 'agenda' && dateVal) {
+        app.agendaDate = dateVal;
+      }
       closeModal();
       showToast(
         createdInGoogle
@@ -6814,7 +7449,76 @@ function bindActiveViewEvents() {
   });
 
   $$('[data-edit-event]').forEach((btn) => {
-    btn.onclick = () => openAppointmentModal({ editEventKey: btn.dataset.editEvent });
+    btn.onclick = (e) => {
+      if (btn.dataset.stopDay === '1') e.stopPropagation();
+      openAppointmentModal({ editEventKey: btn.dataset.editEvent });
+    };
+  });
+
+  $$('[data-agenda-view]').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      app.agendaView = btn.dataset.agendaView || 'week';
+      if (app.openDropdown === 'mobAgendaView') app.openDropdown = null;
+      renderApp();
+    };
+  });
+
+  $$('[data-agenda-today]').forEach((btn) => {
+    btn.onclick = () => {
+      const now = new Date();
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      if (app.agendaView === 'week') {
+        app.agendaDate = toLocalIsoDate(snapOpenDateInSameWeek(today));
+      } else if (app.agendaView === 'day') {
+        const snapped = snapToOpenDate(today, 1);
+        app.agendaDate = toLocalIsoDate(snapped);
+        if (isDateClosed(today)) {
+          const dowLbl = WEEKDAY_DEFS.find((w) => w.id === today.getDay())?.label || 'Aujourd’hui';
+          showToast(`${dowLbl} est masqué — affichage du prochain jour ouvert`);
+        }
+      } else {
+        const snapped = isDateClosed(today) ? snapOpenDateInSameWeek(today) : today;
+        app.agendaDate = toLocalIsoDate(
+          snapped.getMonth() === today.getMonth()
+            ? snapped
+            : snapToOpenDate(new Date(today.getFullYear(), today.getMonth(), 1), 1)
+        );
+      }
+      renderApp();
+    };
+  });
+
+  $$('[data-agenda-nav]').forEach((btn) => {
+    btn.onclick = () => {
+      const dir = Number(btn.dataset.agendaNav) || 0;
+      const cur = parseLocalIsoDate(app.agendaDate);
+      let next;
+      if (app.agendaView === 'day') {
+        next = stepOpenDay(cur, dir);
+      } else if (app.agendaView === 'week') {
+        next = snapOpenDateInSameWeek(addLocalDays(cur, dir * 7));
+      } else {
+        next = snapToOpenDate(new Date(cur.getFullYear(), cur.getMonth() + dir, 1), 1);
+      }
+      app.agendaDate = toLocalIsoDate(next);
+      renderApp();
+    };
+  });
+
+  $$('[data-agenda-select-day]').forEach((btn) => {
+    btn.onclick = () => {
+      app.agendaDate = btn.dataset.agendaSelectDay;
+      renderApp();
+    };
+  });
+
+  $$('[data-agenda-jump-day]').forEach((el) => {
+    el.onclick = () => {
+      app.agendaDate = el.dataset.agendaJumpDay;
+      app.agendaView = 'day';
+      renderApp();
+    };
   });
 
   $$('[data-set-pay-event]').forEach((btn) => {
@@ -7615,6 +8319,42 @@ function bindActiveViewEvents() {
     };
   });
 
+  // Closed weekdays ("Jours sans rendez-vous") in Calendar settings
+  $$('[data-toggle-closed-day]').forEach((btn) => {
+    btn.onclick = async () => {
+      const dow = Number(btn.dataset.toggleClosedDay);
+      const cur = [...getClosedWeekdays()];
+      const idx = cur.indexOf(dow);
+      if (idx >= 0) {
+        cur.splice(idx, 1);
+      } else {
+        if (cur.length >= 6) {
+          showToast('Conservez au moins un jour ouvert dans la semaine.');
+          return;
+        }
+        cur.push(dow);
+      }
+      app.settings.closedWeekdays = cur;
+      if (isDateClosed(parseLocalIsoDate(app.agendaDate))) {
+        app.agendaDate = toLocalIsoDate(snapToOpenDate(parseLocalIsoDate(app.agendaDate), 1));
+      }
+      await saveSettings({ pushCloud: true });
+      const def = WEEKDAY_DEFS.find((w) => w.id === dow);
+      showToast(idx >= 0 ? `${def?.label || 'Jour'} réaffiché dans le calendrier ✓` : `${def?.label || 'Jour'} masqué dans le calendrier ✓`);
+      renderApp();
+    };
+  });
+
+  const btnResetClosedDays = $('#btn-reset-closed-days');
+  if (btnResetClosedDays) {
+    btnResetClosedDays.onclick = async () => {
+      app.settings.closedWeekdays = [];
+      await saveSettings({ pushCloud: true });
+      showToast('Tous les jours de la semaine sont réaffichés ✓');
+      renderApp();
+    };
+  }
+
   // Directories enable/disable & [🥇 🥈 🥉] medal priority selector
   $$('[data-toggle-dir]').forEach((card) => {
     card.onclick = async () => {
@@ -7991,6 +8731,41 @@ function bindActiveViewEvents() {
     };
   });
 
+  $$('[data-tag-day-id]').forEach((btn) => {
+    btn.onclick = async () => {
+      clearTimeout(customTagsSaveTimer);
+      const targetId = btn.dataset.tagDayId;
+      const dow = Number(btn.dataset.tagDay);
+      if (isWeekdayClosed(dow)) return;
+      const list = readCustomTagsFromDom();
+      const target = list.find((item) => item.id === targetId && item.type === 'address');
+      if (!target) return;
+      if (!Array.isArray(target.weekdays)) target.weekdays = [];
+      const idx = target.weekdays.indexOf(dow);
+      const dayLbl = WEEKDAY_DEFS.find((w) => w.id === dow)?.label || 'Jour';
+      if (idx >= 0) {
+        target.weekdays.splice(idx, 1);
+        showToast(`${dayLbl} retiré de « ${target.label || target.tag} »`);
+      } else {
+        const prevOwner = list.find(
+          (item) => item.type === 'address' && item.id !== target.id && Array.isArray(item.weekdays) && item.weekdays.includes(dow)
+        );
+        if (prevOwner) {
+          prevOwner.weekdays = prevOwner.weekdays.filter((d) => d !== dow);
+        }
+        target.weekdays.push(dow);
+        showToast(
+          prevOwner
+            ? `${dayLbl} associé à « ${target.label || target.tag} » (retiré de « ${prevOwner.label || prevOwner.tag} ») ✓`
+            : `${dayLbl} associé à « ${target.label || target.tag} » ✓`
+        );
+      }
+      app.settings.customTags = list;
+      await saveSettings({ pushCloud: true });
+      renderApp();
+    };
+  });
+
   $$('[data-tag-default]').forEach((btn) => {
     btn.onclick = async () => {
       clearTimeout(customTagsSaveTimer);
@@ -8327,7 +9102,8 @@ function bindGlobalEvents() {
         if (
           app.openDropdown === 'mobnav' ||
           app.openDropdown === 'mobContactsFilter' ||
-          app.openDropdown === 'mobRelancesFilter'
+          app.openDropdown === 'mobRelancesFilter' ||
+          app.openDropdown === 'mobAgendaView'
         ) {
           app.openDropdown = null;
         }
@@ -8612,13 +9388,18 @@ function bindGlobalEvents() {
 async function init() {
   const savedSettings = await kvGet(KV_SETTINGS, null);
   app.settings = { ...DEFAULT_SETTINGS, ...(savedSettings || {}) };
+  if (!Array.isArray(app.settings.closedWeekdays)) {
+    app.settings.closedWeekdays = [6, 0];
+  } else {
+    app.settings.closedWeekdays = getClosedWeekdays();
+  }
   app.settings.customTags = getNormalizedCustomTags(app.settings);
   app.settings.addressTags = getNormalizedAddressTags(app.settings);
   app.settings.signature = getDefaultSignatureValue(app.settings);
   if (app.settings.demoMode && app.settings.addressTags.length === 1 && !app.settings.addressTags[0].value) {
     app.settings.customTags = [
-      { id: 'addr_default', type: 'address', tag: 'adresse', label: 'Cabinet Principal', value: '14 rue des Lilas, Lyon', isDefault: true },
-      { id: 'addr_bellecour', type: 'address', tag: 'adresse_bellecour', label: 'Cabinet Bellecour', value: '8 place Bellecour, Lyon (Interphone B12)', isDefault: false },
+      { id: 'addr_default', type: 'address', tag: 'adresse', label: 'Cabinet Principal', value: '14 rue des Lilas, Lyon', isDefault: true, weekdays: [1, 2, 3] },
+      { id: 'addr_bellecour', type: 'address', tag: 'adresse_bellecour', label: 'Cabinet Bellecour', value: '8 place Bellecour, Lyon (Interphone B12)', isDefault: false, weekdays: [4, 5] },
       { id: 'sig_default', type: 'signature', tag: 'signature', label: 'Signature principale', value: app.settings.signature || 'Patrice', isDefault: true }
     ];
     app.settings.addressTags = getNormalizedAddressTags(app.settings);

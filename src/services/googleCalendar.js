@@ -96,7 +96,7 @@ export async function ensureDedicatedCalendar(existingCalendars = null) {
   );
 }
 
-export async function fetchUpcomingGoogleEvents(calendars, { daysAhead = 15, daysBack = 365 } = {}) {
+export async function fetchUpcomingGoogleEvents(calendars, { daysAhead = 180, daysBack = 365 } = {}) {
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
   const startRange = new Date(startOfToday.getTime() - Math.max(0, daysBack) * 86400000);
