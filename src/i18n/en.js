@@ -119,6 +119,9 @@ export const en = {
     autumn: 'Autumn',
     winter: 'Winter',
     starry: 'Starry Night',
+    desert: 'Desert',
+    mountain: 'Mountain',
+    volcano: 'Volcano',
     bing: 'Bing Daily',
     custom: 'Custom'
   },

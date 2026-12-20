@@ -119,6 +119,9 @@ export const fr = {
     autumn: 'Automne',
     winter: 'Hiver',
     starry: 'Nuit étoilée',
+    desert: 'Désert',
+    mountain: 'Montagne',
+    volcano: 'Volcan',
     bing: 'Bing du jour',
     custom: 'Personnalisé'
   },

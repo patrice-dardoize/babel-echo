@@ -99,7 +99,7 @@ export const DEFAULT_SETTINGS = {
   theme: 'auto',
   accent: 'teal', // 'blue' | 'violet' | 'teal' | 'green' | 'amber' | 'pink'
   uiZoom: 100, // 85..120
-  wallpaper: 'wp-aurora',
+  wallpaper: 'asset:aurora',
   customWallpaper: null,
   viewMode: 'cards', // 'cards' | 'list' | 'compact'
   navCollapsed: false,

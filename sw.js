@@ -1,4 +1,4 @@
-const CACHE_NAME = 'babel-echo-v1.8.37';
+const CACHE_NAME = 'babel-echo-v1.8.38';
 const APP_SHELL = [
   './',
   './index.html',
@@ -7,15 +7,11 @@ const APP_SHELL = [
   './assets/icon.svg',
   './assets/icon-192.png',
   './assets/icon-512.png',
-  './assets/wallpapers/spring.jpg',
-  './assets/wallpapers/summer.jpg',
-  './assets/wallpapers/autumn.jpg',
-  './assets/wallpapers/winter.jpg',
-  './assets/wallpapers/starry.jpg',
   './src/app.js',
   './src/config.js',
   './src/auth/auth.js',
   './src/core/db.js',
+  './src/core/babelAssets.js',
   './src/core/crypto.js',
   './src/core/qr.js',
   './src/core/contacts.js',
@@ -67,7 +63,8 @@ self.addEventListener('fetch', (event) => {
     url.pathname.endsWith('.html') ||
     url.pathname.endsWith('.js') ||
     url.pathname.endsWith('.css') ||
-    url.pathname.endsWith('/');
+    url.pathname.endsWith('/') ||
+    url.pathname.startsWith('/babel-assets/api/');
 
   if (isCodeOrDoc) {
     const netReq =
