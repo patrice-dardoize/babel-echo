@@ -6534,13 +6534,14 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
   let calViewYear = initDateObj.getFullYear();
   let calViewMonth = initDateObj.getMonth();
 
-  // Portal dropdown popovers directly into document.body so modal-card overflow/backdrop-filter never clips them
+  // Portal dropdown popovers into #modal-backdrop (above #modal-card, outside its overflow-y:auto & backdrop-filter)
   const existingHost = document.getElementById('rdv-popover-host');
   if (existingHost) existingHost.remove();
   const popoverHost = document.createElement('div');
   popoverHost.id = 'rdv-popover-host';
   popoverHost.className = 'rdv-popover-host';
-  document.body.appendChild(popoverHost);
+  popoverHost.style.cssText = 'position:fixed;inset:0;z-index:9999;pointer-events:none;transform:translateZ(0);';
+  ($('#modal-backdrop') || document.body).appendChild(popoverHost);
   [contactMenu, dateMenu, timeMenu, durMenu, locMenu].forEach((m) => {
     if (m) popoverHost.appendChild(m);
   });
@@ -6551,12 +6552,17 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
     { preferUp = false, matchWidth = false, minWidth = 0, maxWidth = 340, alignRight = false } = {}
   ) => {
     if (!anchorEl || !menuEl) return;
+    const hr = popoverHost.getBoundingClientRect();
     const r = anchorEl.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const aLeft = r.left - hr.left;
+    const aRight = r.right - hr.left;
+    const aTop = r.top - hr.top;
+    const aBottom = r.bottom - hr.top;
+    const vw = hr.width || window.innerWidth;
+    const vh = hr.height || window.innerHeight;
     const pad = 10;
     menuEl.style.position = 'fixed';
-    menuEl.style.zIndex = '120';
+    menuEl.style.zIndex = '10000';
     menuEl.style.bottom = 'auto';
     menuEl.style.right = 'auto';
     if (matchWidth) {
@@ -6573,15 +6579,15 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
     menuEl.classList.remove('hidden');
     const mw = menuEl.offsetWidth || minWidth || r.width;
     const mh = menuEl.offsetHeight || 200;
-    const spaceBelow = vh - r.bottom - pad;
-    const spaceAbove = r.top - pad;
+    const spaceBelow = vh - aBottom - pad;
+    const spaceAbove = aTop - pad;
     const openUp = preferUp
       ? spaceAbove >= mh || spaceAbove > spaceBelow
       : spaceBelow < mh && spaceAbove > spaceBelow;
-    let top = openUp ? r.top - mh - 6 : r.bottom + 6;
+    let top = openUp ? aTop - mh - 6 : aBottom + 6;
     if (top + mh > vh - pad) top = vh - pad - mh;
     if (top < pad) top = pad;
-    let left = alignRight ? r.right - mw : r.left;
+    let left = alignRight ? aRight - mw : aLeft;
     if (left + mw > vw - pad) left = vw - pad - mw;
     if (left < pad) left = pad;
     menuEl.style.left = `${Math.round(left)}px`;

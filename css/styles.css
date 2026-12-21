@@ -3275,11 +3275,13 @@ a { color: inherit; text-decoration: none; }
 .rdv-popover-host {
   position: fixed;
   inset: 0;
-  z-index: 120;
+  z-index: 9999;
   pointer-events: none;
+  transform: translateZ(0);
 }
 .rdv-popover-host > .glass-dd-menu {
   pointer-events: auto;
+  z-index: 10000;
 }
 .rdv-cal-popover {
   width: 274px;
@@ -4018,6 +4020,8 @@ a { color: inherit; text-decoration: none; }
   padding: 16px;
 }
 .modal-card {
+  position: relative;
+  z-index: 1;
   width: 100%;
   max-width: 560px;
   max-height: 90vh;
