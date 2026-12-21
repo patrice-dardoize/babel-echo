@@ -191,6 +191,14 @@ function startOfWeekMonday(dt) {
   return addLocalDays(dt, diff);
 }
 
+function getIsoWeekNumber(dt) {
+  const tmp = new Date(Date.UTC(dt.getFullYear(), dt.getMonth(), dt.getDate()));
+  const dayNum = tmp.getUTCDay() || 7;
+  tmp.setUTCDate(tmp.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(tmp.getUTCFullYear(), 0, 1));
+  return Math.ceil((((tmp - yearStart) / 86400000) + 1) / 7);
+}
+
 function getClosedWeekdays() {
   const raw = Array.isArray(app.settings.closedWeekdays) ? app.settings.closedWeekdays : [6, 0];
   const unique = Array.from(
@@ -2297,9 +2305,10 @@ function renderAgendaView() {
   const locale = getLang() === 'en' ? 'en-GB' : 'fr-FR';
   const todayDate = new Date();
   const todayLocal = new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate());
-  const todayIso = toLocalIsoDate(todayLocal);
+  const todayTargetDate = snapToOpenDate(todayLocal, 1);
+  const todayTargetIso = toLocalIsoDate(todayTargetDate);
 
-  const rawAnchorDate = parseLocalIsoDate(app.agendaDate || todayIso);
+  const rawAnchorDate = parseLocalIsoDate(app.agendaDate || todayTargetIso);
   const anchorDate =
     view === 'week'
       ? snapOpenDateInSameWeek(rawAnchorDate)
@@ -2472,11 +2481,11 @@ function renderAgendaView() {
             .map((d) => {
               const iso = toLocalIsoDate(d);
               const evts = eventsByDate.get(iso) || [];
-              const isToday = iso === todayIso;
+              const isToday = iso === todayTargetIso;
               const isSel = iso === anchorIso;
               const dm = dowMetaById.get(d.getDay());
               return `
-                <button type="button" data-agenda-select-day="${iso}" class="agenda-mob-day-btn ${isSel ? 'is-selected' : ''}">
+                <button type="button" data-agenda-select-day="${iso}" class="agenda-mob-day-btn ${isToday ? 'is-today' : ''} ${isSel ? 'is-selected' : ''}">
                   <span class="agenda-day-dow">${visCols <= 5 ? dm.short : dm.letter}</span>
                   <span class="agenda-day-num ${isToday ? 'is-today' : isSel ? 'is-selected' : ''}">${d.getDate()}</span>
                   <span class="agenda-dots-row">
@@ -2498,12 +2507,14 @@ function renderAgendaView() {
             .map((d) => {
               const iso = toLocalIsoDate(d);
               const evts = eventsByDate.get(iso) || [];
-              const isToday = iso === todayIso;
+              const isToday = iso === todayTargetIso;
+              const isSel = iso === anchorIso;
               return `
                 <section class="agenda-day-group">
-                  <button type="button" data-agenda-jump-day="${iso}" class="agenda-day-header" style="display:flex;align-items:center;gap:8px;background:transparent;border:0;padding:0;cursor:pointer;text-align:left;">
+                  <button type="button" data-agenda-select-day="${iso}" class="agenda-day-header" style="display:flex;align-items:center;gap:8px;background:transparent;border:0;padding:0;cursor:pointer;text-align:left;" title="Sélectionner le ${escapeHtml(fmtFullDay(d))}">
                     <span>${escapeHtml(fmtFullDay(d))}</span>
-                    ${isToday ? '<span class="state-badge sent" style="font-size:10px;padding:1px 7px;">Aujourd’hui</span>' : ''}
+                    ${isToday ? '<span class="agenda-today-pill">● Aujourd’hui</span>' : ''}
+                    ${isSel && !isToday ? '<span class="state-badge prepared" style="font-size:10px;padding:1px 7px;">Sélectionné</span>' : ''}
                   </button>
                   <div class="agenda-grid-${viewMode}">${evts.map(renderAgendaItemCard).join('')}</div>
                 </section>`;
@@ -2518,15 +2529,18 @@ function renderAgendaView() {
             .map((d) => {
               const iso = toLocalIsoDate(d);
               const evts = eventsByDate.get(iso) || [];
-              const isToday = iso === todayIso;
+              const isToday = iso === todayTargetIso;
               const isSel = iso === anchorIso;
               const dm = dowMetaById.get(d.getDay());
               return `
-                <div class="agenda-week-col ${isToday ? 'is-today' : ''}">
-                  <button type="button" data-agenda-jump-day="${iso}" class="agenda-week-col-head" title="Afficher la journée du ${escapeHtml(fmtFullDay(d))}">
-                    <span class="agenda-day-dow">${dm.short}</span>
+                <div data-agenda-select-day="${iso}" class="agenda-week-col ${isToday ? 'is-today' : ''} ${isSel ? 'is-selected' : ''}" title="Sélectionner le ${escapeHtml(fmtFullDay(d))}">
+                  <div class="agenda-week-col-head">
+                    <div style="display:flex;align-items:center;justify-content:center;gap:4px;">
+                      <span class="agenda-day-dow">${dm.short}</span>
+                      ${isToday ? '<span class="agenda-today-pill" style="padding:0 5px;font-size:9px;">Auj.</span>' : ''}
+                    </div>
                     <span class="agenda-day-num ${isToday ? 'is-today' : isSel ? 'is-selected' : ''}">${d.getDate()}</span>
-                  </button>
+                  </div>
                   <div style="display:flex;flex-direction:column;gap:6px;flex:1;">
                     ${
                       evts.length
@@ -2535,7 +2549,7 @@ function renderAgendaView() {
                               const pDef = getPaymentDef(getEventPaymentStatus(event.key));
                               const startT = fmtTime(event.start);
                               return `
-                                <button type="button" data-edit-event="${escapeHtml(event.key)}" class="agenda-week-evt ${pDef.paid ? '' : 'is-pending'}" title="${escapeHtml(startT)} · ${escapeHtml(event.title)} (${escapeHtml(pDef.label)})">
+                                <button type="button" data-edit-event="${escapeHtml(event.key)}" data-stop-day="1" class="agenda-week-evt ${pDef.paid ? '' : 'is-pending'}" title="${escapeHtml(startT)} · ${escapeHtml(event.title)} (${escapeHtml(pDef.label)})">
                                   <div class="agenda-week-evt-top">
                                     <span>${escapeHtml(startT)}</span>
                                     <span title="${escapeHtml(pDef.label)}">${pDef.icon}</span>
@@ -2565,14 +2579,15 @@ function renderAgendaView() {
     const lastOfMonth = new Date(anchorDate.getFullYear(), anchorDate.getMonth() + 1, 0);
     const totalCells = Math.ceil(((lastOfMonth - gridStart) / 86400000 + 1) / 7) * 7;
     const rawCells = Array.from({ length: Math.max(35, totalCells) }, (_, i) => addLocalDays(gridStart, i));
-    const visibleCells = [];
+    const visibleRows = [];
     for (let i = 0; i < rawCells.length; i += 7) {
       const row = rawCells.slice(i, i + 7).filter((d) => !isDateClosed(d));
       if (row.some((d) => d.getMonth() === anchorDate.getMonth())) {
-        visibleCells.push(...row);
+        visibleRows.push(row);
       }
     }
     const monthCols = openWeekdays.length || 1;
+    const anchorWeekIso = toLocalIsoDate(startOfWeekMonday(anchorDate));
     periodCount = items.filter(({ event }) => {
       const d = new Date(event.start);
       return (
@@ -2585,39 +2600,53 @@ function renderAgendaView() {
 
     if (isMob) {
       const selectedDayItems = eventsByDate.get(anchorIso) || [];
+      const isSelToday = anchorIso === todayTargetIso;
       bodyHtml = `
         <div style="display:flex;flex-direction:column;gap:12px;">
           <div class="glass-panel" style="padding:8px;">
-            <div class="agenda-month-grid" style="--agenda-cols:${monthCols};">
+            <div class="agenda-month-grid" style="--agenda-cols:${monthCols};--agenda-wk-col:26px;">
+              <div class="agenda-month-dow" title="Numéro de semaine">S</div>
               ${openWeekdays.map((w) => `<div class="agenda-month-dow">${monthCols <= 5 ? w.short : w.letter}</div>`).join('')}
-              ${visibleCells
-                .map((d) => {
-                  const iso = toLocalIsoDate(d);
-                  const inMonth = d.getMonth() === anchorDate.getMonth();
-                  const isToday = iso === todayIso;
-                  const isSel = iso === anchorIso;
-                  const evts = eventsByDate.get(iso) || [];
-                  return `
-                    <button type="button" data-agenda-select-day="${iso}" class="agenda-mob-day-btn ${isSel ? 'is-selected' : ''} ${!inMonth ? 'is-outside' : ''}">
-                      <span class="agenda-day-num ${isToday ? 'is-today' : isSel ? 'is-selected' : ''}" style="width:26px;height:26px;font-size:12px;">${d.getDate()}</span>
-                      <span class="agenda-dots-row">
-                        ${evts
-                          .slice(0, 3)
-                          .map((it) => {
-                            const paid = getPaymentDef(getEventPaymentStatus(it.event.key)).paid;
-                            return `<span class="agenda-dot ${paid ? '' : 'is-pending'}"></span>`;
-                          })
-                          .join('')}
-                      </span>
-                    </button>`;
+              ${visibleRows
+                .map((row) => {
+                  const weekNum = getIsoWeekNumber(row[0]);
+                  const weekAnchor = row.find((d) => d.getMonth() === anchorDate.getMonth()) || row[0];
+                  const isCurWeek = toLocalIsoDate(startOfWeekMonday(row[0])) === anchorWeekIso;
+                  const wkBtn = `<button type="button" data-agenda-jump-week="${toLocalIsoDate(weekAnchor)}" class="agenda-week-num-btn ${isCurWeek ? 'is-current' : ''}" title="Afficher la semaine ${weekNum}">${weekNum}</button>`;
+                  const dayBtns = row
+                    .map((d) => {
+                      const iso = toLocalIsoDate(d);
+                      const inMonth = d.getMonth() === anchorDate.getMonth();
+                      const isToday = iso === todayTargetIso;
+                      const isSel = iso === anchorIso;
+                      const evts = eventsByDate.get(iso) || [];
+                      return `
+                        <button type="button" data-agenda-select-day="${iso}" class="agenda-mob-day-btn ${isToday ? 'is-today' : ''} ${isSel ? 'is-selected' : ''} ${!inMonth ? 'is-outside' : ''}">
+                          <span class="agenda-day-num ${isToday ? 'is-today' : isSel ? 'is-selected' : ''}" style="width:26px;height:26px;font-size:12px;">${d.getDate()}</span>
+                          <span class="agenda-dots-row">
+                            ${evts
+                              .slice(0, 3)
+                              .map((it) => {
+                                const paid = getPaymentDef(getEventPaymentStatus(it.event.key)).paid;
+                                return `<span class="agenda-dot ${paid ? '' : 'is-pending'}"></span>`;
+                              })
+                              .join('')}
+                          </span>
+                        </button>`;
+                    })
+                    .join('');
+                  return wkBtn + dayBtns;
                 })
                 .join('')}
             </div>
           </div>
           <section class="agenda-day-group">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-              <span class="agenda-day-header" style="margin:0;">${escapeHtml(fmtFullDay(anchorDate))}</span>
-              <span style="font-size:11.5px;color:var(--text-dim);">${selectedDayItems.length} RDV</span>
+              <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+                <span class="agenda-day-header" style="margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(fmtFullDay(anchorDate))}</span>
+                ${isSelToday ? '<span class="agenda-today-pill">● Aujourd’hui</span>' : ''}
+              </div>
+              <span style="font-size:11.5px;color:var(--text-dim);flex-shrink:0;">${selectedDayItems.length} RDV</span>
             </div>
             ${
               selectedDayItems.length
@@ -2629,38 +2658,51 @@ function renderAgendaView() {
     } else {
       bodyHtml = `
         <div class="glass-panel" style="padding:12px;">
-          <div class="agenda-month-grid" style="--agenda-cols:${monthCols};">
+          <div class="agenda-month-grid" style="--agenda-cols:${monthCols};--agenda-wk-col:38px;">
+            <div class="agenda-month-dow" title="Numéro de semaine">Sem.</div>
             ${openWeekdays.map((w) => `<div class="agenda-month-dow">${w.short}</div>`).join('')}
-            ${visibleCells
-              .map((d) => {
-                const iso = toLocalIsoDate(d);
-                const inMonth = d.getMonth() === anchorDate.getMonth();
-                const isToday = iso === todayIso;
-                const isSel = iso === anchorIso;
-                const evts = eventsByDate.get(iso) || [];
-                const visible = evts.slice(0, 3);
-                const extra = evts.length - visible.length;
-                return `
-                  <div data-agenda-jump-day="${iso}" class="agenda-month-cell ${!inMonth ? 'is-outside' : ''} ${isToday ? 'is-today' : ''} ${isSel ? 'is-selected' : ''}">
-                    <div style="display:flex;align-items:center;justify-content:space-between;">
-                      <span class="agenda-day-num ${isToday ? 'is-today' : ''}" style="width:24px;height:24px;font-size:11.5px;">${d.getDate()}</span>
-                      ${evts.length ? `<span style="font-size:10.5px;color:var(--text-dim);">${evts.length}</span>` : ''}
-                    </div>
-                    <div style="display:flex;flex-direction:column;gap:3px;min-width:0;">
-                      ${visible
-                        .map(({ event }) => {
-                          const pDef = getPaymentDef(getEventPaymentStatus(event.key));
-                          const startT = fmtTime(event.start);
-                          return `
-                            <button type="button" data-edit-event="${escapeHtml(event.key)}" data-stop-day="1" class="agenda-month-pill ${pDef.paid ? '' : 'is-pending'}" title="${escapeHtml(startT)} · ${escapeHtml(event.title)} (${escapeHtml(pDef.label)})">
-                              <strong style="flex-shrink:0;">${escapeHtml(startT)}</strong>
-                              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(event.title)}</span>
-                            </button>`;
-                        })
-                        .join('')}
-                      ${extra > 0 ? `<span style="font-size:10.5px;font-weight:600;padding:0 4px;color:var(--text-dim);">+${extra} autre${extra > 1 ? 's' : ''}</span>` : ''}
-                    </div>
-                  </div>`;
+            ${visibleRows
+              .map((row) => {
+                const weekNum = getIsoWeekNumber(row[0]);
+                const weekAnchor = row.find((d) => d.getMonth() === anchorDate.getMonth()) || row[0];
+                const isCurWeek = toLocalIsoDate(startOfWeekMonday(row[0])) === anchorWeekIso;
+                const wkBtn = `<button type="button" data-agenda-jump-week="${toLocalIsoDate(weekAnchor)}" class="agenda-week-num-btn ${isCurWeek ? 'is-current' : ''}" title="Afficher la semaine ${weekNum}">S${weekNum}</button>`;
+                const dayCells = row
+                  .map((d) => {
+                    const iso = toLocalIsoDate(d);
+                    const inMonth = d.getMonth() === anchorDate.getMonth();
+                    const isToday = iso === todayTargetIso;
+                    const isSel = iso === anchorIso;
+                    const evts = eventsByDate.get(iso) || [];
+                    const visible = evts.slice(0, 3);
+                    const extra = evts.length - visible.length;
+                    return `
+                      <div data-agenda-select-day="${iso}" class="agenda-month-cell ${!inMonth ? 'is-outside' : ''} ${isToday ? 'is-today' : ''} ${isSel ? 'is-selected' : ''}" title="Sélectionner le ${escapeHtml(fmtFullDay(d))}">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+                          <div style="display:flex;align-items:center;gap:4px;min-width:0;">
+                            <span class="agenda-day-num ${isToday ? 'is-today' : isSel ? 'is-selected' : ''}" style="width:24px;height:24px;font-size:11.5px;">${d.getDate()}</span>
+                            ${isToday ? '<span class="agenda-today-pill" style="padding:0 5px;font-size:9px;">Auj.</span>' : ''}
+                          </div>
+                          ${evts.length ? `<span style="font-size:10.5px;color:var(--text-dim);flex-shrink:0;">${evts.length}</span>` : ''}
+                        </div>
+                        <div style="display:flex;flex-direction:column;gap:3px;min-width:0;">
+                          ${visible
+                            .map(({ event }) => {
+                              const pDef = getPaymentDef(getEventPaymentStatus(event.key));
+                              const startT = fmtTime(event.start);
+                              return `
+                                <button type="button" data-edit-event="${escapeHtml(event.key)}" data-stop-day="1" class="agenda-month-pill ${pDef.paid ? '' : 'is-pending'}" title="${escapeHtml(startT)} · ${escapeHtml(event.title)} (${escapeHtml(pDef.label)})">
+                                  <strong style="flex-shrink:0;">${escapeHtml(startT)}</strong>
+                                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(event.title)}</span>
+                                </button>`;
+                            })
+                            .join('')}
+                          ${extra > 0 ? `<span style="font-size:10.5px;font-weight:600;padding:0 4px;color:var(--text-dim);">+${extra} autre${extra > 1 ? 's' : ''}</span>` : ''}
+                        </div>
+                      </div>`;
+                  })
+                  .join('');
+                return wkBtn + dayCells;
               })
               .join('')}
           </div>
@@ -2670,14 +2712,7 @@ function renderAgendaView() {
 
   const prevLbl = view === 'day' ? 'Jour précédent' : view === 'week' ? 'Semaine précédente' : 'Mois précédent';
   const nextLbl = view === 'day' ? 'Jour suivant' : view === 'week' ? 'Semaine suivante' : 'Mois suivant';
-  const todayOpenForDay = toLocalIsoDate(snapToOpenDate(todayLocal, 1));
-  const isOnToday =
-    view === 'day'
-      ? anchorIso === todayOpenForDay
-      : view === 'week'
-        ? toLocalIsoDate(startOfWeekMonday(anchorDate)) === toLocalIsoDate(startOfWeekMonday(todayLocal))
-        : anchorDate.getFullYear() === todayLocal.getFullYear() &&
-          anchorDate.getMonth() === todayLocal.getMonth();
+  const isOnToday = anchorIso === todayTargetIso;
 
   const toolbarHtml = isMob
     ? `
@@ -2685,7 +2720,10 @@ function renderAgendaView() {
         <button type="button" data-agenda-today class="glass-btn glass-btn-sm" style="${isOnToday ? 'opacity:0.72;' : ''}" title="Revenir à aujourd’hui">Aujourd’hui</button>
         <div class="agenda-mob-toolbar-nav">
           <button type="button" data-agenda-nav="-1" class="glass-btn glass-btn-sm" aria-label="${prevLbl}" title="${prevLbl}" style="padding:3px 9px;">‹</button>
-          <span class="agenda-period-title" style="font-size:12.5px;text-align:center;flex:1;">${escapeHtml(periodTitle)}</span>
+          <div style="display:flex;align-items:center;justify-content:center;gap:5px;min-width:0;flex:1;">
+            <span class="agenda-period-title" style="font-size:12.5px;text-align:center;">${escapeHtml(periodTitle)}</span>
+            ${view === 'day' && isOnToday ? '<span class="agenda-today-pill" style="padding:0 5px;font-size:9px;">Auj.</span>' : ''}
+          </div>
           <button type="button" data-agenda-nav="1" class="glass-btn glass-btn-sm" aria-label="${nextLbl}" title="${nextLbl}" style="padding:3px 9px;">›</button>
         </div>
       </div>`
@@ -2698,6 +2736,7 @@ function renderAgendaView() {
             <button type="button" data-agenda-nav="1" class="glass-btn" aria-label="${nextLbl}" title="${nextLbl}">›</button>
           </div>
           <h2 class="agenda-period-title">${escapeHtml(periodTitle)}</h2>
+          ${view === 'day' && isOnToday ? '<span class="agenda-today-pill">Auj.</span>' : ''}
           <span class="agenda-count-chip">${periodCount} RDV</span>
         </div>
         <div class="agenda-view-seg" role="group" aria-label="Vue du calendrier">
@@ -7547,22 +7586,11 @@ function bindActiveViewEvents() {
     btn.onclick = () => {
       const now = new Date();
       const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      if (app.agendaView === 'week') {
-        app.agendaDate = toLocalIsoDate(snapOpenDateInSameWeek(today));
-      } else if (app.agendaView === 'day') {
-        const snapped = snapToOpenDate(today, 1);
-        app.agendaDate = toLocalIsoDate(snapped);
-        if (isDateClosed(today)) {
-          const dowLbl = WEEKDAY_DEFS.find((w) => w.id === today.getDay())?.label || 'Aujourd’hui';
-          showToast(`${dowLbl} est masqué — affichage du prochain jour ouvert`);
-        }
-      } else {
-        const snapped = isDateClosed(today) ? snapOpenDateInSameWeek(today) : today;
-        app.agendaDate = toLocalIsoDate(
-          snapped.getMonth() === today.getMonth()
-            ? snapped
-            : snapToOpenDate(new Date(today.getFullYear(), today.getMonth(), 1), 1)
-        );
+      const snapped = snapToOpenDate(today, 1);
+      app.agendaDate = toLocalIsoDate(snapped);
+      if (isDateClosed(today)) {
+        const dowLbl = WEEKDAY_DEFS.find((w) => w.id === today.getDay())?.label || 'Aujourd’hui';
+        showToast(`${dowLbl} est masqué — affichage du prochain jour ouvert`);
       }
       renderApp();
     };
@@ -7596,6 +7624,14 @@ function bindActiveViewEvents() {
     el.onclick = () => {
       app.agendaDate = el.dataset.agendaJumpDay;
       app.agendaView = 'day';
+      renderApp();
+    };
+  });
+
+  $$('[data-agenda-jump-week]').forEach((btn) => {
+    btn.onclick = () => {
+      app.agendaDate = btn.dataset.agendaJumpWeek;
+      app.agendaView = 'week';
       renderApp();
     };
   });
