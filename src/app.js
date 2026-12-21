@@ -6219,6 +6219,9 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
     }
     return info.tag.value ? '★ Adresse par défaut' : '';
   };
+  const fmtDuration = (m) =>
+    m < 60 ? `${m} min` : m % 60 === 0 ? `${m / 60}h` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`;
+  const isBabelDedicatedCal = !targetCal || Boolean(targetCal.isDedicated);
   const initialDesc = isEdit ? existingEv.description || '' : '';
   let pickedPayStatus = isEdit ? getEventPaymentStatus(existingEv.key) : 'pending';
 
@@ -6247,7 +6250,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
           : '';
         return `
           <div class="field-col">
-            <label for="rdv-contact-input">Personne / Contact associé</label>
+            <label for="rdv-contact-input">Personne / Contact associé <span class="rdv-req-star">*</span></label>
             <input id="rdv-contact" type="hidden" value="${escapeHtml(selectedContactId)}" />
             <div id="rdv-contact-dd-wrap" class="glass-dd" style="width:100%;">
               <div class="rdv-combo-box">
@@ -6260,6 +6263,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
                   aria-autocomplete="list"
                   aria-expanded="false"
                   aria-controls="rdv-contact-menu"
+                  aria-required="true"
                   class="glass-input"
                   value="${escapeHtml(curContactLbl)}"
                   placeholder="Rechercher un contact (nom, prénom, tél)…"
@@ -6283,6 +6287,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
               </div>
               <div id="rdv-contact-menu" class="glass-dd-menu hidden" style="left:0;right:0;max-height:220px;overflow-y:auto;z-index:65;"></div>
             </div>
+            <p id="rdv-contact-err" class="rdv-field-err hidden">Veuillez sélectionner un contact dans la liste.</p>
           </div>`;
       })()}
 
@@ -6294,39 +6299,53 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
         <div class="field-col">
           <span>Calendrier synchronisé</span>
           <div class="glass-input" style="display:flex;align-items:center;gap:8px;opacity:0.9;">
-            <span class="cal-dot" style="background:${escapeHtml(targetCal?.backgroundColor || '#10b981')}"></span>
+            ${
+              isBabelDedicatedCal
+                ? `<span style="flex-shrink:0;line-height:1;" aria-hidden="true">✦</span>`
+                : `<span class="cal-dot" style="background:${escapeHtml(targetCal?.backgroundColor || '#38bdf8')}"></span>`
+            }
             <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(targetCal?.summary || 'Babel Echo')}</span>
           </div>
           <input id="rdv-calendar" type="hidden" value="${escapeHtml(targetCal?.id || 'demo-babel-echo')}" />
         </div>
       </div>
 
-      <label class="field-col">
-        <span>Titre dans l'agenda (inclut le nom du contact pour le lien)</span>
-        <input id="rdv-title" type="text" class="glass-input" required value="${escapeHtml(initialTitle)}" placeholder="ex : Bilan — Sophie Laurent" />
-      </label>
-
       <div class="form-grid-2">
         <label class="field-col">
           <span>Date</span>
           <input id="rdv-date" type="date" class="glass-input" required value="${defaultDate}" />
         </label>
-        <div class="form-grid-2">
+        <div class="rdv-time-dur-grid">
           <label class="field-col">
             <span>Heure</span>
             <input id="rdv-time" type="time" class="glass-input" required value="${defaultTime}" />
           </label>
-          <label class="field-col">
+          <div class="field-col">
             <span>Durée</span>
-            <select id="rdv-duration" class="glass-select">
-              ${durationOpts
-                .map((m) => {
-                  const lbl = m < 60 ? `${m} min` : m % 60 === 0 ? `${m / 60}h` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`;
-                  return `<option value="${m}" ${m === defaultDuration ? 'selected' : ''}>${lbl}</option>`;
-                })
-                .join('')}
-            </select>
-          </label>
+            <input id="rdv-duration" type="hidden" value="${defaultDuration}" />
+            <div id="rdv-dur-dd-wrap" class="glass-dd" style="width:100%;">
+              <button
+                id="rdv-dur-btn"
+                type="button"
+                class="glass-input rdv-dur-btn"
+                aria-expanded="false"
+              >
+                <span id="rdv-dur-label">${escapeHtml(fmtDuration(defaultDuration))}</span>
+                <span style="opacity:0.75;font-size:10px;">▾</span>
+              </button>
+              <div id="rdv-dur-menu" class="glass-dd-menu hidden" style="left:0;right:0;min-width:110px;z-index:65;">
+                ${durationOpts
+                  .map(
+                    (m) => `
+                  <button type="button" data-pick-rdv-dur="${m}" class="glass-dd-item ${m === defaultDuration ? 'active' : ''}">
+                    <span>${escapeHtml(fmtDuration(m))}</span>
+                    <span class="rdv-dur-chk" style="flex-shrink:0;">${m === defaultDuration ? '✓' : ''}</span>
+                  </button>`
+                  )
+                  .join('')}
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -6373,10 +6392,32 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
         })()}
       </div>
 
-      <label class="field-col">
-        <span>Notes / Description (optionnel)</span>
-        <textarea id="rdv-desc" rows="2" class="glass-input" placeholder="Code d'accès, précisions…">${escapeHtml(initialDesc)}</textarea>
-      </label>
+      <div class="rdv-opt-wrap">
+        <button
+          type="button"
+          id="rdv-opt-toggle"
+          class="rdv-opt-toggle"
+          aria-expanded="false"
+          aria-controls="rdv-opt-panel"
+        >
+          <span style="display:flex;align-items:center;gap:6px;min-width:0;">
+            <span>⚙️</span>
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Options avancées (titre, notes)</span>
+            ${initialDesc ? `<span class="rdv-opt-badge">notes</span>` : ''}
+          </span>
+          <span id="rdv-opt-chev" style="font-size:10px;opacity:0.75;flex-shrink:0;">▸</span>
+        </button>
+        <div id="rdv-opt-panel" class="rdv-opt-panel hidden">
+          <label class="field-col">
+            <span>Titre dans l'agenda (inclut le nom du contact pour le lien)</span>
+            <input id="rdv-title" type="text" class="glass-input" value="${escapeHtml(initialTitle)}" placeholder="ex : Bilan — Sophie Laurent" />
+          </label>
+          <label class="field-col">
+            <span>Notes / Description (optionnel)</span>
+            <textarea id="rdv-desc" rows="2" class="glass-input" placeholder="Code d'accès, précisions…">${escapeHtml(initialDesc)}</textarea>
+          </label>
+        </div>
+      </div>
 
       ${
         isEdit
@@ -6415,8 +6456,16 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
   const contactClearBtn = $('#rdv-contact-clear');
   const contactToggleBtn = $('#rdv-contact-toggle');
   const contactMenu = $('#rdv-contact-menu');
+  const contactErr = $('#rdv-contact-err');
   const motifInp = $('#rdv-motif');
   const titleInp = $('#rdv-title');
+  const optToggleBtn = $('#rdv-opt-toggle');
+  const optPanel = $('#rdv-opt-panel');
+  const optChev = $('#rdv-opt-chev');
+  const durInp = $('#rdv-duration');
+  const durBtn = $('#rdv-dur-btn');
+  const durLabel = $('#rdv-dur-label');
+  const durMenu = $('#rdv-dur-menu');
   const locInput = $('#rdv-location');
   const locAutoHint = $('#rdv-addr-auto-hint');
   const locMenuBtn = $('#rdv-addr-menu-btn');
@@ -6428,6 +6477,20 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
   let contactFocusIdx = -1;
   let contactFiltered = [];
 
+  const setContactError = (show) => {
+    if (contactErr) contactErr.classList.toggle('hidden', !show);
+    if (contactText) contactText.style.borderColor = show ? 'rgba(248, 113, 113, 0.85)' : '';
+  };
+
+  if (optToggleBtn && optPanel) {
+    optToggleBtn.onclick = () => {
+      const willOpen = optPanel.classList.contains('hidden');
+      optPanel.classList.toggle('hidden', !willOpen);
+      optToggleBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      if (optChev) optChev.textContent = willOpen ? '▾' : '▸';
+    };
+  }
+
   const srcIco = (src) => (src === 'google' ? '🔵' : src === 'phone' ? '📱' : '✦');
   const fmtContactComboLabel = (c) =>
     c ? `${getContactDisplayName(c)}${c.phoneDisplay ? ` · ${c.phoneDisplay}` : ''}` : '';
@@ -6438,11 +6501,42 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
     contactText.setAttribute('aria-expanded', 'false');
     contactFocusIdx = -1;
   };
+  const closeDurMenu = () => {
+    if (!durMenu || !durBtn) return;
+    durMenu.classList.add('hidden');
+    durBtn.setAttribute('aria-expanded', 'false');
+  };
   const closeLocMenu = () => {
     if (!locMenu || !locMenuBtn) return;
     locMenu.classList.add('hidden');
     locMenuBtn.setAttribute('aria-expanded', 'false');
   };
+
+  if (durBtn && durMenu) {
+    durBtn.onclick = (e) => {
+      e.stopPropagation();
+      closeContactMenu();
+      closeLocMenu();
+      const willOpen = durMenu.classList.contains('hidden');
+      durMenu.classList.toggle('hidden', !willOpen);
+      durBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    };
+  }
+  $$('[data-pick-rdv-dur]').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const mins = Number(btn.dataset.pickRdvDur || 60);
+      if (durInp) durInp.value = String(mins);
+      if (durLabel) durLabel.textContent = fmtDuration(mins);
+      $$('[data-pick-rdv-dur]').forEach((el) => {
+        const act = Number(el.dataset.pickRdvDur) === mins;
+        el.classList.toggle('active', act);
+        const chk = el.querySelector('.rdv-dur-chk');
+        if (chk) chk.textContent = act ? '✓' : '';
+      });
+      closeDurMenu();
+    };
+  });
 
   $$('[data-rdv-pay]').forEach((btn) => {
     btn.onclick = () => {
@@ -6475,6 +6569,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
     if (contactSel) contactSel.value = picked ? picked.id : '';
     if (contactText) contactText.value = fmtContactComboLabel(picked);
     if (contactClearBtn) contactClearBtn.classList.toggle('hidden', !(contactText && contactText.value.length > 0));
+    if (picked) setContactError(false);
     if (isEdit) {
       const motif = motifInp.value.trim() || 'Rendez-vous';
       if (picked) {
@@ -6512,13 +6607,6 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
     contactFiltered = list;
     if (contactFocusIdx >= list.length) contactFocusIdx = list.length - 1;
 
-    const noneRow =
-      !q || isExactCurrent
-        ? `<button type="button" data-pick-rdv-contact="" class="glass-dd-item ${!curId ? 'active' : ''}">
-             <span style="opacity:0.8;">— Aucun contact —</span>
-             <span style="flex-shrink:0;">${!curId ? '✓' : ''}</span>
-           </button>`
-        : '';
     const rowsHtml = list.length
       ? list
           .map((c, idx) => {
@@ -6539,7 +6627,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
           .join('')
       : `<div style="padding:10px 12px;font-size:12px;color:var(--text-dim);text-align:center;">Aucun contact correspondant à « ${escapeHtml(queryRaw.trim())} »</div>`;
 
-    contactMenu.innerHTML = noneRow + rowsHtml;
+    contactMenu.innerHTML = rowsHtml;
     contactMenu.querySelectorAll('[data-pick-rdv-contact]').forEach((btn) => {
       btn.onmousedown = (e) => e.preventDefault();
       btn.onclick = (e) => {
@@ -6552,6 +6640,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
   const openContactMenu = (queryRaw = '') => {
     if (!contactMenu || !contactText) return;
     closeLocMenu();
+    closeDurMenu();
     renderContactMenu(queryRaw);
     contactMenu.classList.remove('hidden');
     contactText.setAttribute('aria-expanded', 'true');
@@ -6566,7 +6655,11 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
     contactText.oninput = () => {
       const val = contactText.value;
       if (contactClearBtn) contactClearBtn.classList.toggle('hidden', val.length === 0);
-      if (!val.trim() && contactSel) contactSel.value = '';
+      const curObj = contacts.find((x) => x.id === (contactSel?.value || '')) || null;
+      if (contactSel && (!curObj || normalizeText(fmtContactComboLabel(curObj)) !== normalizeText(val))) {
+        contactSel.value = '';
+      }
+      setContactError(false);
       contactFocusIdx = 0;
       openContactMenu(val);
     };
@@ -6622,7 +6715,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
   }
 
   titleInp.oninput = () => {
-    titleManuallyEdited = true;
+    titleManuallyEdited = titleInp.value.trim().length > 0;
   };
   motifInp.oninput = autoUpdateTitle;
 
@@ -6643,6 +6736,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
     locMenuBtn.onclick = (e) => {
       e.stopPropagation();
       closeContactMenu();
+      closeDurMenu();
       const willOpen = locMenu.classList.contains('hidden');
       locMenu.classList.toggle('hidden', !willOpen);
       locMenuBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
@@ -6652,6 +6746,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
     rdvForm.addEventListener('click', (e) => {
       if (!e.target.closest('#rdv-addr-dd-wrap')) closeLocMenu();
       if (!e.target.closest('#rdv-contact-dd-wrap')) closeContactMenu();
+      if (!e.target.closest('#rdv-dur-dd-wrap')) closeDurMenu();
     });
   }
   locInput.oninput = () => {
@@ -6723,6 +6818,16 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
 
   $('#frm-new-rdv').onsubmit = async (e) => {
     e.preventDefault();
+    const contactId = (contactSel.value || '').trim();
+    const contactObj = contacts.find((c) => c.id === contactId) || null;
+    if (!contactObj) {
+      setContactError(true);
+      if (contactText) {
+        contactText.focus();
+        openContactMenu(contactText.value);
+      }
+      return;
+    }
     const dateVal = $('#rdv-date').value;
     const timeVal = $('#rdv-time').value;
     const durMin = Number($('#rdv-duration').value || 60);
@@ -6730,12 +6835,11 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
     const endDt = new Date(startDt.getTime() + durMin * 60000);
     const calId = $('#rdv-calendar').value;
     const calObj = calendars.find((c) => c.id === calId);
-    const contactId = contactSel.value;
-    const contactObj = contacts.find((c) => c.id === contactId);
 
-    const title = titleInp.value.trim();
     const location = $('#rdv-location').value.trim();
     const motif = motifInp.value.trim();
+    const contactName = `${contactObj.prenom || ''} ${contactObj.nom || ''}`.trim() || contactObj.fullName;
+    const title = titleInp.value.trim() || `${motif || 'Rendez-vous'} — ${contactName}`;
     let description = $('#rdv-desc').value.trim();
     if (!isEdit && contactObj && !description.includes(contactObj.phoneDisplay)) {
       description = `${description ? description + '\n' : ''}Contact : ${getContactDisplayName(contactObj)} (${contactObj.phoneDisplay})`;
