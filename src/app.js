@@ -6232,6 +6232,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
     return raw.charAt(0).toUpperCase() + raw.slice(1);
   };
   const isBabelDedicatedCal = !targetCal || Boolean(targetCal.isDedicated);
+  const calDisplayName = targetCal?.summary || existingEv?.calendarName || 'Babel Echo';
   const initialDesc = isEdit ? existingEv.description || '' : '';
   let pickedPayStatus = isEdit ? getEventPaymentStatus(existingEv.key) : 'pending';
   let cleanupRdvModal = null;
@@ -6239,22 +6240,29 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
   openModal(
     `
     <div class="modal-header">
-      <div>
-        <h3 class="modal-title">${isEdit ? 'Modifier le rendez-vous' : 'Nouveau rendez-vous'}</h3>
-        <p class="modal-sub">
-          ${
-            isEdit
-              ? `Modifiez la date, l'horaire, la personne ou le lieu (${escapeHtml(existingEv.calendarName || 'Agenda')}).`
-              : preContact
-                ? `Pré-rempli pour <strong>${escapeHtml(getContactDisplayName(preContact))}</strong> (${escapeHtml(preContact.phoneDisplay)})`
-                : "Créé dans le calendrier choisi et synchronisé avec votre compte Google."
-          }
-        </p>
+      <div style="min-width:0;">
+        <div class="rdv-cal-hdr-row">
+          <h3 class="modal-title">${isEdit ? 'Modifier le rendez-vous' : 'Nouveau rendez-vous'}</h3>
+          <span class="rdv-cal-hdr-pill" title="Calendrier synchronisé : ${escapeHtml(calDisplayName)}">
+            ${
+              isBabelDedicatedCal
+                ? `<span style="flex-shrink:0;line-height:1;" aria-hidden="true">✦</span>`
+                : `<span class="cal-dot" style="background:${escapeHtml(targetCal?.backgroundColor || '#38bdf8')}"></span>`
+            }
+            <span>${escapeHtml(calDisplayName)}</span>
+          </span>
+        </div>
+        ${
+          !isEdit && preContact
+            ? `<p class="modal-sub">Pré-rempli pour <strong>${escapeHtml(getContactDisplayName(preContact))}</strong> (${escapeHtml(preContact.phoneDisplay)})</p>`
+            : ''
+        }
       </div>
-      <button type="button" class="icon-btn" id="btn-modal-close">✕</button>
+      <button type="button" class="icon-btn" id="btn-modal-close" style="flex-shrink:0;">✕</button>
     </div>
 
     <form id="frm-new-rdv" style="display:flex;flex-direction:column;gap:11px;">
+      <input id="rdv-calendar" type="hidden" value="${escapeHtml(targetCal?.id || 'demo-babel-echo')}" />
       ${(() => {
         const curContactObj = contacts.find((x) => x.id === selectedContactId) || null;
         const curContactLbl = curContactObj
@@ -6303,24 +6311,10 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
           </div>`;
       })()}
 
-      <div class="form-grid-2">
-        <label class="field-col">
-          <span>Motif du rendez-vous</span>
-          <input id="rdv-motif" type="text" class="glass-input" value="${escapeHtml(initialMotif)}" placeholder="ex : Bilan, 1er RDV, Suivi" />
-        </label>
-        <div class="field-col">
-          <span>Calendrier synchronisé</span>
-          <div class="glass-input" style="display:flex;align-items:center;gap:8px;opacity:0.9;">
-            ${
-              isBabelDedicatedCal
-                ? `<span style="flex-shrink:0;line-height:1;" aria-hidden="true">✦</span>`
-                : `<span class="cal-dot" style="background:${escapeHtml(targetCal?.backgroundColor || '#38bdf8')}"></span>`
-            }
-            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(targetCal?.summary || 'Babel Echo')}</span>
-          </div>
-          <input id="rdv-calendar" type="hidden" value="${escapeHtml(targetCal?.id || 'demo-babel-echo')}" />
-        </div>
-      </div>
+      <label class="field-col">
+        <span>Motif du rendez-vous</span>
+        <input id="rdv-motif" type="text" class="glass-input" value="${escapeHtml(initialMotif)}" placeholder="ex : Bilan, 1er RDV, Suivi" />
+      </label>
 
       <div class="form-grid-2">
         <div class="field-col">
