@@ -6965,7 +6965,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
             return `
               <button type="button" data-pick-rdv-contact="${escapeHtml(c.id)}" class="glass-dd-item ${isCur || isKbd ? 'active' : ''}" style="gap:10px;">
                 <span style="display:flex;align-items:center;gap:6px;min-width:0;">
-                  <span style="flex-shrink:0;">${srcIco(c.source)}</span>
+                  <span style="display:inline-flex;align-items:center;justify-content:center;width:20px;flex-shrink:0;line-height:1;">${srcIco(c.source)}</span>
                   <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(getContactDisplayName(c))}</span>
                 </span>
                 <span style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
