@@ -6431,31 +6431,15 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
         })()}
       </div>
 
-      <div class="rdv-opt-wrap">
-        <button
-          type="button"
-          id="rdv-opt-toggle"
-          class="rdv-opt-toggle"
-          aria-expanded="false"
-          aria-controls="rdv-opt-panel"
-        >
-          <span style="display:flex;align-items:center;gap:6px;min-width:0;">
-            <span>⚙️</span>
-            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Options avancées (titre, notes)</span>
-            ${initialDesc ? `<span class="rdv-opt-badge">notes</span>` : ''}
-          </span>
-          <span id="rdv-opt-chev" style="font-size:10px;opacity:0.75;flex-shrink:0;">▸</span>
-        </button>
-        <div id="rdv-opt-panel" class="rdv-opt-panel hidden">
-          <label class="field-col">
-            <span>Titre dans l'agenda (inclut le nom du contact pour le lien)</span>
-            <input id="rdv-title" type="text" class="glass-input" value="${escapeHtml(initialTitle)}" placeholder="ex : Bilan — Sophie Laurent" />
-          </label>
-          <label class="field-col">
-            <span>Notes / Description (optionnel)</span>
-            <textarea id="rdv-desc" rows="2" class="glass-input rdv-notes-textarea" placeholder="Code d'accès, précisions…">${escapeHtml(initialDesc)}</textarea>
-          </label>
-        </div>
+      <div id="rdv-opt-panel" class="rdv-opt-panel hidden">
+        <label class="field-col">
+          <span>Titre dans l'agenda (inclut le nom du contact pour le lien)</span>
+          <input id="rdv-title" type="text" class="glass-input" value="${escapeHtml(initialTitle)}" placeholder="ex : Bilan — Sophie Laurent" />
+        </label>
+        <label class="field-col">
+          <span>Notes / Description (optionnel)</span>
+          <textarea id="rdv-desc" rows="2" class="glass-input rdv-notes-textarea" placeholder="Code d'accès, précisions…">${escapeHtml(initialDesc)}</textarea>
+        </label>
       </div>
 
       ${
@@ -6475,12 +6459,29 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
           : ''
       }
 
-      <div class="modal-footer" style="${isEdit ? 'justify-content:space-between;' : ''}">
-        ${
-          isEdit
-            ? `<button type="button" class="glass-btn glass-btn-danger" id="btn-delete-rdv">🗑 Supprimer</button>`
-            : ''
-        }
+      <div class="modal-footer" style="justify-content:space-between;align-items:center;">
+        <div class="rdv-actions-group">
+          <button
+            type="button"
+            id="rdv-opt-toggle"
+            class="glass-btn rdv-opt-gear-btn"
+            aria-expanded="false"
+            aria-controls="rdv-opt-panel"
+            title="${initialDesc ? 'Options avancées (titre, notes — notes présentes)' : 'Options avancées (titre, notes)'}"
+            aria-label="Options avancées (titre, notes)"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+            ${initialDesc ? `<span class="rdv-opt-dot" aria-hidden="true"></span>` : ''}
+          </button>
+          ${
+            isEdit
+              ? `<button type="button" class="glass-btn glass-btn-danger" id="btn-delete-rdv">🗑 Supprimer</button>`
+              : ''
+          }
+        </div>
         <div class="rdv-actions-group">
           <button type="button" class="glass-btn" id="btn-modal-cancel">${t('cancel')}</button>
           <button type="submit" class="glass-btn glass-btn-primary">${isEdit ? '💾 Enregistrer' : '📅 Créer le rendez-vous'}</button>
@@ -6508,7 +6509,6 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
   const titleInp = $('#rdv-title');
   const optToggleBtn = $('#rdv-opt-toggle');
   const optPanel = $('#rdv-opt-panel');
-  const optChev = $('#rdv-opt-chev');
   const dateInp = $('#rdv-date');
   const dateBtn = $('#rdv-date-btn');
   const dateLabel = $('#rdv-date-label');
@@ -6604,7 +6604,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
       const willOpen = optPanel.classList.contains('hidden');
       optPanel.classList.toggle('hidden', !willOpen);
       optToggleBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
-      if (optChev) optChev.textContent = willOpen ? '▾' : '▸';
+      optToggleBtn.classList.toggle('glass-btn-active', willOpen);
     };
   }
 
