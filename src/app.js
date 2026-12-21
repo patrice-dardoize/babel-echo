@@ -12,7 +12,8 @@ import {
   getCachedBabelAssetsWallpapers,
   getPreferredBackdropDim,
   normalizeWallpaperId,
-  resolveBabelAssetImageUrl
+  resolveBabelAssetImageUrl,
+  resolveBabelAssetName
 } from './core/babelAssets.js';
 import { hashPin, verifyPinHash } from './core/crypto.js';
 import { renderQrSvg } from './core/qr.js';
@@ -273,6 +274,7 @@ const app = {
   bingImageUrl: null,
   babelAssetsWallpapers: [],
   babelAssetsLoaded: false,
+  babelAssetsLang: null,
   babelAssetsPromise: null,
   agendaView: 'week', // 'day' | 'week' | 'month'
   agendaDate: toLocalIsoDate(new Date()),
@@ -488,8 +490,12 @@ function applyMergedCloudPayload(merged) {
       app.settings.closedWeekdays = cleanClosed.length >= 7 ? cleanClosed.slice(0, 6) : cleanClosed;
     }
     if (prefs.lang) {
+      const prevLang = getLang();
       app.settings.lang = prefs.lang;
-      setLang(app.settings.lang);
+      const nextLang = setLang(app.settings.lang);
+      if (nextLang !== prevLang) {
+        refreshBabelAssetsWallpapers({ lang: nextLang, force: true });
+      }
     }
     if (prefs.uiStyle) app.settings.uiStyle = prefs.uiStyle === 'classic' ? 'classic' : 'modern';
     if (prefs.theme) app.settings.theme = prefs.theme;
@@ -600,17 +606,23 @@ function getBabelAssetWallpaperUrl(wpId, preferredDim = getPreferredBackdropDim(
 
 function getBabelAssetLabel(item) {
   if (!item) return '';
+  const apiName = resolveBabelAssetName(item, getLang());
+  if (apiName && apiName !== item.id) return apiName;
   const key = `wallpapers.${item.id}`;
   const translated = t(key);
   if (translated && translated !== key) return translated;
-  return item.name || item.id;
+  return apiName || item.id;
 }
 
-async function refreshBabelAssetsWallpapers() {
-  if (app.babelAssetsPromise) return app.babelAssetsPromise;
-  app.babelAssetsPromise = (async () => {
+async function refreshBabelAssetsWallpapers({ lang = getLang(), force = false } = {}) {
+  const targetLang = lang || getLang() || 'en';
+  if (app.babelAssetsPromise && !force && app.babelAssetsLang === targetLang) {
+    return app.babelAssetsPromise;
+  }
+  const reqPromise = (async () => {
     try {
-      const items = await fetchBabelAssetsWallpapers();
+      app.babelAssetsLang = targetLang;
+      const items = await fetchBabelAssetsWallpapers(targetLang);
       app.babelAssetsWallpapers = items;
       app.babelAssetsLoaded = true;
       const wp = normalizeWallpaperId(app.settings.wallpaper);
@@ -624,10 +636,13 @@ async function refreshBabelAssetsWallpapers() {
     } catch {
       return app.babelAssetsWallpapers;
     } finally {
-      app.babelAssetsPromise = null;
+      if (app.babelAssetsPromise === reqPromise) {
+        app.babelAssetsPromise = null;
+      }
     }
   })();
-  return app.babelAssetsPromise;
+  app.babelAssetsPromise = reqPromise;
+  return reqPromise;
 }
 
 function applyThemeAndAppearance() {
@@ -9022,9 +9037,10 @@ function bindActiveViewEvents() {
         renderApp();
       } else if (kind === 'lang') {
         app.settings.lang = val;
-        setLang(val);
+        const resolvedLang = setLang(val);
         await saveSettings({ pushCloud: true });
         renderApp();
+        refreshBabelAssetsWallpapers({ lang: resolvedLang, force: true });
       } else if (kind === 'accent') {
         app.settings.accent = val;
         await saveSettings({ pushCloud: true });
