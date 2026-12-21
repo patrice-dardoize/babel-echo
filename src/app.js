@@ -6221,11 +6221,23 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
   };
   const fmtDuration = (m) =>
     m < 60 ? `${m} min` : m % 60 === 0 ? `${m / 60}h` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`;
+  const fmtDateBtnLabel = (iso) => {
+    const dt = parseLocalIsoDate(iso);
+    const raw = new Intl.DateTimeFormat('fr-FR', {
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    }).format(dt);
+    return raw.charAt(0).toUpperCase() + raw.slice(1);
+  };
   const isBabelDedicatedCal = !targetCal || Boolean(targetCal.isDedicated);
   const initialDesc = isEdit ? existingEv.description || '' : '';
   let pickedPayStatus = isEdit ? getEventPaymentStatus(existingEv.key) : 'pending';
+  let cleanupRdvModal = null;
 
-  openModal(`
+  openModal(
+    `
     <div class="modal-header">
       <div>
         <h3 class="modal-title">${isEdit ? 'Modifier le rendez-vous' : 'Nouveau rendez-vous'}</h3>
@@ -6285,7 +6297,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
                   >▾</button>
                 </div>
               </div>
-              <div id="rdv-contact-menu" class="glass-dd-menu hidden" style="left:0;right:0;max-height:220px;overflow-y:auto;z-index:65;"></div>
+              <div id="rdv-contact-menu" class="glass-dd-menu hidden" style="max-height:220px;overflow-y:auto;"></div>
             </div>
             <p id="rdv-contact-err" class="rdv-field-err hidden">Veuillez sélectionner un contact dans la liste.</p>
           </div>`;
@@ -6311,15 +6323,41 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
       </div>
 
       <div class="form-grid-2">
-        <label class="field-col">
+        <div class="field-col">
           <span>Date</span>
-          <input id="rdv-date" type="date" class="glass-input" required value="${defaultDate}" />
-        </label>
+          <input id="rdv-date" type="hidden" value="${defaultDate}" />
+          <div id="rdv-date-dd-wrap" class="glass-dd" style="width:100%;">
+            <button
+              id="rdv-date-btn"
+              type="button"
+              class="glass-input rdv-picker-btn"
+              aria-expanded="false"
+              aria-controls="rdv-date-menu"
+            >
+              <span id="rdv-date-label">${escapeHtml(fmtDateBtnLabel(defaultDate))}</span>
+              <span class="rdv-picker-ico" aria-hidden="true">📅</span>
+            </button>
+            <div id="rdv-date-menu" class="glass-dd-menu rdv-cal-popover hidden"></div>
+          </div>
+        </div>
         <div class="rdv-time-dur-grid">
-          <label class="field-col">
+          <div class="field-col">
             <span>Heure</span>
-            <input id="rdv-time" type="time" class="glass-input" required value="${defaultTime}" />
-          </label>
+            <input id="rdv-time" type="hidden" value="${defaultTime}" />
+            <div id="rdv-time-dd-wrap" class="glass-dd" style="width:100%;">
+              <button
+                id="rdv-time-btn"
+                type="button"
+                class="glass-input rdv-picker-btn"
+                aria-expanded="false"
+                aria-controls="rdv-time-menu"
+              >
+                <span id="rdv-time-label" class="mono">${escapeHtml(defaultTime)}</span>
+                <span class="rdv-picker-ico" aria-hidden="true">🕒</span>
+              </button>
+              <div id="rdv-time-menu" class="glass-dd-menu rdv-time-popover hidden"></div>
+            </div>
+          </div>
           <div class="field-col">
             <span>Durée</span>
             <input id="rdv-duration" type="hidden" value="${defaultDuration}" />
@@ -6329,11 +6367,12 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
                 type="button"
                 class="glass-input rdv-dur-btn"
                 aria-expanded="false"
+                aria-controls="rdv-dur-menu"
               >
                 <span id="rdv-dur-label">${escapeHtml(fmtDuration(defaultDuration))}</span>
                 <span style="opacity:0.75;font-size:10px;">▾</span>
               </button>
-              <div id="rdv-dur-menu" class="glass-dd-menu hidden" style="left:0;right:0;min-width:110px;z-index:65;">
+              <div id="rdv-dur-menu" class="glass-dd-menu hidden" style="max-height:220px;overflow-y:auto;">
                 ${durationOpts
                   .map(
                     (m) => `
@@ -6369,7 +6408,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
                       <button id="rdv-addr-menu-btn" type="button" class="glass-btn rdv-addr-menu-btn" aria-expanded="false" title="Choisir un lieu enregistré (tags d'adresse)">
                         <span>📍 Lieux</span><span style="opacity:0.75;font-size:10px;">▾</span>
                       </button>
-                      <div id="rdv-addr-menu" class="glass-dd-menu hidden" style="left:auto;right:0;top:auto;bottom:calc(100% + 6px);min-width:255px;max-width:min(340px,84vw);max-height:220px;overflow-y:auto;z-index:65;">
+                      <div id="rdv-addr-menu" class="glass-dd-menu hidden" style="max-height:220px;overflow-y:auto;">
                         ${filledAddrs
                           .map((a) => {
                             const daysTxt = formatOpenWeekdaysSummary(a.weekdays);
@@ -6414,7 +6453,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
           </label>
           <label class="field-col">
             <span>Notes / Description (optionnel)</span>
-            <textarea id="rdv-desc" rows="2" class="glass-input" placeholder="Code d'accès, précisions…">${escapeHtml(initialDesc)}</textarea>
+            <textarea id="rdv-desc" rows="2" class="glass-input rdv-notes-textarea" placeholder="Code d'accès, précisions…">${escapeHtml(initialDesc)}</textarea>
           </label>
         </div>
       </div>
@@ -6448,8 +6487,16 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
         </div>
       </div>
     </form>
-  `);
+  `,
+    {
+      closeOnBackdrop: false,
+      onClose: () => {
+        if (typeof cleanupRdvModal === 'function') cleanupRdvModal();
+      }
+    }
+  );
 
+  const modalCard = $('#modal-card');
   const rdvForm = $('#frm-new-rdv');
   const contactSel = $('#rdv-contact');
   const contactText = $('#rdv-contact-input');
@@ -6462,6 +6509,14 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
   const optToggleBtn = $('#rdv-opt-toggle');
   const optPanel = $('#rdv-opt-panel');
   const optChev = $('#rdv-opt-chev');
+  const dateInp = $('#rdv-date');
+  const dateBtn = $('#rdv-date-btn');
+  const dateLabel = $('#rdv-date-label');
+  const dateMenu = $('#rdv-date-menu');
+  const timeInp = $('#rdv-time');
+  const timeBtn = $('#rdv-time-btn');
+  const timeLabel = $('#rdv-time-label');
+  const timeMenu = $('#rdv-time-menu');
   const durInp = $('#rdv-duration');
   const durBtn = $('#rdv-dur-btn');
   const durLabel = $('#rdv-dur-label');
@@ -6470,12 +6525,68 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
   const locAutoHint = $('#rdv-addr-auto-hint');
   const locMenuBtn = $('#rdv-addr-menu-btn');
   const locMenu = $('#rdv-addr-menu');
-  const dateInp = $('#rdv-date');
   const dateWarn = $('#rdv-date-closed-warn');
   let titleManuallyEdited = isEdit;
   let locationManuallyEdited = isEdit;
   let contactFocusIdx = -1;
   let contactFiltered = [];
+  const initDateObj = parseLocalIsoDate(defaultDate);
+  let calViewYear = initDateObj.getFullYear();
+  let calViewMonth = initDateObj.getMonth();
+
+  // Portal dropdown popovers directly into document.body so modal-card overflow/backdrop-filter never clips them
+  const existingHost = document.getElementById('rdv-popover-host');
+  if (existingHost) existingHost.remove();
+  const popoverHost = document.createElement('div');
+  popoverHost.id = 'rdv-popover-host';
+  popoverHost.className = 'rdv-popover-host';
+  document.body.appendChild(popoverHost);
+  [contactMenu, dateMenu, timeMenu, durMenu, locMenu].forEach((m) => {
+    if (m) popoverHost.appendChild(m);
+  });
+
+  const positionFixedPopover = (
+    anchorEl,
+    menuEl,
+    { preferUp = false, matchWidth = false, minWidth = 0, maxWidth = 340, alignRight = false } = {}
+  ) => {
+    if (!anchorEl || !menuEl) return;
+    const r = anchorEl.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const pad = 10;
+    menuEl.style.position = 'fixed';
+    menuEl.style.zIndex = '120';
+    menuEl.style.bottom = 'auto';
+    menuEl.style.right = 'auto';
+    if (matchWidth) {
+      const w = Math.min(Math.max(r.width, minWidth), vw - pad * 2);
+      menuEl.style.width = `${Math.round(w)}px`;
+      menuEl.style.minWidth = `${Math.round(w)}px`;
+      menuEl.style.maxWidth = `${vw - pad * 2}px`;
+    } else {
+      menuEl.style.width = '';
+      if (minWidth) menuEl.style.minWidth = `${Math.min(minWidth, vw - pad * 2)}px`;
+      else menuEl.style.minWidth = '';
+      menuEl.style.maxWidth = `${Math.min(maxWidth, vw - pad * 2)}px`;
+    }
+    menuEl.classList.remove('hidden');
+    const mw = menuEl.offsetWidth || minWidth || r.width;
+    const mh = menuEl.offsetHeight || 200;
+    const spaceBelow = vh - r.bottom - pad;
+    const spaceAbove = r.top - pad;
+    const openUp = preferUp
+      ? spaceAbove >= mh || spaceAbove > spaceBelow
+      : spaceBelow < mh && spaceAbove > spaceBelow;
+    let top = openUp ? r.top - mh - 6 : r.bottom + 6;
+    if (top + mh > vh - pad) top = vh - pad - mh;
+    if (top < pad) top = pad;
+    let left = alignRight ? r.right - mw : r.left;
+    if (left + mw > vw - pad) left = vw - pad - mw;
+    if (left < pad) left = pad;
+    menuEl.style.left = `${Math.round(left)}px`;
+    menuEl.style.top = `${Math.round(top)}px`;
+  };
 
   const setContactError = (show) => {
     if (contactErr) contactErr.classList.toggle('hidden', !show);
@@ -6501,6 +6612,16 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
     contactText.setAttribute('aria-expanded', 'false');
     contactFocusIdx = -1;
   };
+  const closeDateMenu = () => {
+    if (!dateMenu || !dateBtn) return;
+    dateMenu.classList.add('hidden');
+    dateBtn.setAttribute('aria-expanded', 'false');
+  };
+  const closeTimeMenu = () => {
+    if (!timeMenu || !timeBtn) return;
+    timeMenu.classList.add('hidden');
+    timeBtn.setAttribute('aria-expanded', 'false');
+  };
   const closeDurMenu = () => {
     if (!durMenu || !durBtn) return;
     durMenu.classList.add('hidden');
@@ -6511,24 +6632,65 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
     locMenu.classList.add('hidden');
     locMenuBtn.setAttribute('aria-expanded', 'false');
   };
+  const closeAllRdvPopovers = () => {
+    closeContactMenu();
+    closeDateMenu();
+    closeTimeMenu();
+    closeDurMenu();
+    closeLocMenu();
+  };
+  const hasOpenRdvPopover = () =>
+    [contactMenu, dateMenu, timeMenu, durMenu, locMenu].some((m) => m && !m.classList.contains('hidden'));
+
+  const onDocClickRdv = (e) => {
+    const tEl = e.target;
+    if (tEl.closest('#rdv-popover-host')) return;
+    if (!tEl.closest('#rdv-contact-dd-wrap')) closeContactMenu();
+    if (!tEl.closest('#rdv-date-dd-wrap')) closeDateMenu();
+    if (!tEl.closest('#rdv-time-dd-wrap')) closeTimeMenu();
+    if (!tEl.closest('#rdv-dur-dd-wrap')) closeDurMenu();
+    if (!tEl.closest('#rdv-addr-dd-wrap')) closeLocMenu();
+  };
+  const onKeyDownRdv = (e) => {
+    if (e.key === 'Escape' && hasOpenRdvPopover()) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeAllRdvPopovers();
+    }
+  };
+  const onViewportChangeRdv = () => {
+    if (hasOpenRdvPopover()) closeAllRdvPopovers();
+  };
+  document.addEventListener('click', onDocClickRdv);
+  document.addEventListener('keydown', onKeyDownRdv, true);
+  window.addEventListener('resize', onViewportChangeRdv);
+  if (modalCard) modalCard.addEventListener('scroll', onViewportChangeRdv);
+  cleanupRdvModal = () => {
+    document.removeEventListener('click', onDocClickRdv);
+    document.removeEventListener('keydown', onKeyDownRdv, true);
+    window.removeEventListener('resize', onViewportChangeRdv);
+    if (modalCard) modalCard.removeEventListener('scroll', onViewportChangeRdv);
+    popoverHost.remove();
+  };
 
   if (durBtn && durMenu) {
     durBtn.onclick = (e) => {
       e.stopPropagation();
-      closeContactMenu();
-      closeLocMenu();
       const willOpen = durMenu.classList.contains('hidden');
-      durMenu.classList.toggle('hidden', !willOpen);
-      durBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      closeAllRdvPopovers();
+      if (willOpen) {
+        positionFixedPopover(durBtn, durMenu, { matchWidth: true, minWidth: 112 });
+        durBtn.setAttribute('aria-expanded', 'true');
+      }
     };
   }
-  $$('[data-pick-rdv-dur]').forEach((btn) => {
+  popoverHost.querySelectorAll('[data-pick-rdv-dur]').forEach((btn) => {
     btn.onclick = (e) => {
       e.stopPropagation();
       const mins = Number(btn.dataset.pickRdvDur || 60);
       if (durInp) durInp.value = String(mins);
       if (durLabel) durLabel.textContent = fmtDuration(mins);
-      $$('[data-pick-rdv-dur]').forEach((el) => {
+      popoverHost.querySelectorAll('[data-pick-rdv-dur]').forEach((el) => {
         const act = Number(el.dataset.pickRdvDur) === mins;
         el.classList.toggle('active', act);
         const chk = el.querySelector('.rdv-dur-chk');
@@ -6537,6 +6699,188 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
       closeDurMenu();
     };
   });
+
+  // Custom Liquid Glass Date Picker
+  const renderDatePicker = () => {
+    if (!dateMenu) return;
+    const selIso = dateInp?.value || defaultDate;
+    const todayIso = toLocalIsoDate(new Date());
+    const monthTitle = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric' }).format(
+      new Date(calViewYear, calViewMonth, 1)
+    );
+    const firstOfMonth = new Date(calViewYear, calViewMonth, 1);
+    const startOffset = (firstOfMonth.getDay() + 6) % 7; // Monday = 0
+    const gridStart = new Date(calViewYear, calViewMonth, 1 - startOffset);
+    const cells = [];
+    for (let i = 0; i < 42; i++) {
+      const dt = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
+      const iso = toLocalIsoDate(dt);
+      const isOther = dt.getMonth() !== calViewMonth;
+      const isSel = iso === selIso;
+      const isToday = iso === todayIso;
+      const isClosed = isDateClosed(dt);
+      cells.push(`
+        <button
+          type="button"
+          data-pick-rdv-date="${iso}"
+          class="rdv-cal-day ${isOther ? 'is-other' : ''} ${isClosed ? 'is-closed' : ''} ${isToday ? 'is-today' : ''} ${isSel ? 'is-selected' : ''}"
+          title="${escapeHtml(fmtDateBtnLabel(iso))}${isClosed ? ' (jour sans RDV)' : ''}"
+        >${dt.getDate()}</button>`);
+    }
+    dateMenu.innerHTML = `
+      <div class="rdv-cal-head">
+        <button type="button" class="rdv-cal-nav-btn" data-cal-nav="-1" title="Mois précédent" aria-label="Mois précédent">‹</button>
+        <span class="rdv-cal-month-lbl">${escapeHtml(monthTitle)}</span>
+        <button type="button" class="rdv-cal-nav-btn" data-cal-nav="1" title="Mois suivant" aria-label="Mois suivant">›</button>
+      </div>
+      <div class="rdv-cal-dow-row">
+        <span>Lun</span><span>Mar</span><span>Mer</span><span>Jeu</span><span>Ven</span><span>Sam</span><span>Dim</span>
+      </div>
+      <div class="rdv-cal-grid">${cells.join('')}</div>
+      <div class="rdv-cal-foot">
+        <button type="button" class="rdv-cal-today-btn" data-pick-rdv-date="${todayIso}">Aujourd'hui</button>
+        <span style="font-size:11px;color:var(--text-dim);">${escapeHtml(fmtDateBtnLabel(selIso))}</span>
+      </div>
+    `;
+    dateMenu.querySelectorAll('[data-cal-nav]').forEach((navBtn) => {
+      navBtn.onclick = (e) => {
+        e.stopPropagation();
+        const delta = Number(navBtn.dataset.calNav || 0);
+        const nextDt = new Date(calViewYear, calViewMonth + delta, 1);
+        calViewYear = nextDt.getFullYear();
+        calViewMonth = nextDt.getMonth();
+        renderDatePicker();
+        positionFixedPopover(dateBtn, dateMenu, { minWidth: 274, maxWidth: 290 });
+      };
+    });
+    dateMenu.querySelectorAll('[data-pick-rdv-date]').forEach((dayBtn) => {
+      dayBtn.onclick = (e) => {
+        e.stopPropagation();
+        const pickedIso = dayBtn.dataset.pickRdvDate;
+        if (!pickedIso) return;
+        const pickedDt = parseLocalIsoDate(pickedIso);
+        calViewYear = pickedDt.getFullYear();
+        calViewMonth = pickedDt.getMonth();
+        if (dateInp) dateInp.value = pickedIso;
+        if (dateLabel) dateLabel.textContent = fmtDateBtnLabel(pickedIso);
+        handleDateChange();
+        closeDateMenu();
+      };
+    });
+  };
+  if (dateBtn && dateMenu) {
+    dateBtn.onclick = (e) => {
+      e.stopPropagation();
+      const willOpen = dateMenu.classList.contains('hidden');
+      closeAllRdvPopovers();
+      if (willOpen) {
+        const curDt = parseLocalIsoDate(dateInp?.value || defaultDate);
+        calViewYear = curDt.getFullYear();
+        calViewMonth = curDt.getMonth();
+        renderDatePicker();
+        positionFixedPopover(dateBtn, dateMenu, { minWidth: 274, maxWidth: 290 });
+        dateBtn.setAttribute('aria-expanded', 'true');
+      }
+    };
+  }
+
+  // Custom Liquid Glass Time Picker
+  const renderTimePicker = ({ scrollSelected = false } = {}) => {
+    if (!timeMenu) return;
+    const curVal = (timeInp?.value || defaultTime || '10:00').trim();
+    const [curH = '10', curM = '00'] = curVal.split(':');
+    const hours = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
+    const baseMins = ['00', '05', '10', '15', '20', '25', '30', '35', '40', '45', '50', '55'];
+    const mins = baseMins.includes(curM)
+      ? baseMins
+      : [...baseMins, curM].sort((a, b) => Number(a) - Number(b));
+    timeMenu.innerHTML = `
+      <div class="rdv-time-head">
+        <span class="rdv-time-preview mono">🕒 ${escapeHtml(curH)}:${escapeHtml(curM)}</span>
+        <button type="button" class="glass-btn glass-btn-primary rdv-time-ok-btn" id="rdv-time-ok">OK</button>
+      </div>
+      <div class="rdv-time-cols">
+        <div class="rdv-time-col-wrap">
+          <span class="rdv-time-col-lbl">Heures</span>
+          <div class="rdv-time-col" id="rdv-time-col-h">
+            ${hours
+              .map(
+                (h) =>
+                  `<button type="button" data-pick-rdv-hour="${h}" class="rdv-time-opt mono ${h === curH ? 'active' : ''}">${h}h</button>`
+              )
+              .join('')}
+          </div>
+        </div>
+        <div class="rdv-time-col-wrap">
+          <span class="rdv-time-col-lbl">Min</span>
+          <div class="rdv-time-col" id="rdv-time-col-m">
+            ${mins
+              .map(
+                (m) =>
+                  `<button type="button" data-pick-rdv-min="${m}" class="rdv-time-opt mono ${m === curM ? 'active' : ''}">${m}</button>`
+              )
+              .join('')}
+          </div>
+        </div>
+      </div>
+    `;
+    const applyTime = (nextH, nextM) => {
+      const nextVal = `${nextH}:${nextM}`;
+      if (timeInp) timeInp.value = nextVal;
+      if (timeLabel) timeLabel.textContent = nextVal;
+    };
+    const okBtn = timeMenu.querySelector('#rdv-time-ok');
+    if (okBtn) {
+      okBtn.onclick = (e) => {
+        e.stopPropagation();
+        closeTimeMenu();
+      };
+    }
+    timeMenu.querySelectorAll('[data-pick-rdv-hour]').forEach((hBtn) => {
+      hBtn.onclick = (e) => {
+        e.stopPropagation();
+        const [, mNow = '00'] = (timeInp?.value || defaultTime).split(':');
+        applyTime(hBtn.dataset.pickRdvHour, mNow);
+        renderTimePicker({ scrollSelected: false });
+      };
+    });
+    timeMenu.querySelectorAll('[data-pick-rdv-min]').forEach((mBtn) => {
+      mBtn.onclick = (e) => {
+        e.stopPropagation();
+        const [hNow = '10'] = (timeInp?.value || defaultTime).split(':');
+        applyTime(hNow, mBtn.dataset.pickRdvMin);
+        closeTimeMenu();
+      };
+    });
+    if (scrollSelected) {
+      ['#rdv-time-col-h', '#rdv-time-col-m'].forEach((sel) => {
+        const col = timeMenu.querySelector(sel);
+        const act = col?.querySelector('.active');
+        if (col && act) {
+          col.scrollTop = Math.max(0, act.offsetTop - col.clientHeight / 2 + act.offsetHeight / 2);
+        }
+      });
+    }
+  };
+  if (timeBtn && timeMenu) {
+    timeBtn.onclick = (e) => {
+      e.stopPropagation();
+      const willOpen = timeMenu.classList.contains('hidden');
+      closeAllRdvPopovers();
+      if (willOpen) {
+        renderTimePicker({ scrollSelected: false });
+        positionFixedPopover(timeBtn, timeMenu, { minWidth: 214, maxWidth: 240 });
+        ['#rdv-time-col-h', '#rdv-time-col-m'].forEach((sel) => {
+          const col = timeMenu.querySelector(sel);
+          const act = col?.querySelector('.active');
+          if (col && act) {
+            col.scrollTop = Math.max(0, act.offsetTop - col.clientHeight / 2 + act.offsetHeight / 2);
+          }
+        });
+        timeBtn.setAttribute('aria-expanded', 'true');
+      }
+    };
+  }
 
   $$('[data-rdv-pay]').forEach((btn) => {
     btn.onclick = () => {
@@ -6639,10 +6983,12 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
 
   const openContactMenu = (queryRaw = '') => {
     if (!contactMenu || !contactText) return;
-    closeLocMenu();
+    closeDateMenu();
+    closeTimeMenu();
     closeDurMenu();
+    closeLocMenu();
     renderContactMenu(queryRaw);
-    contactMenu.classList.remove('hidden');
+    positionFixedPopover(contactText, contactMenu, { matchWidth: true });
     contactText.setAttribute('aria-expanded', 'true');
   };
 
@@ -6725,7 +7071,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
   const syncLocPresetUi = () => {
     locInput.parentElement?.classList.toggle('has-value', locInput.value.length > 0);
     const curVal = locInput.value.trim();
-    $$('[data-fill-rdv-addr]').forEach((b) => {
+    popoverHost.querySelectorAll('[data-fill-rdv-addr]').forEach((b) => {
       const isAct = b.dataset.fillRdvAddr === curVal;
       b.classList.toggle('active', isAct);
       const chk = b.querySelector('.rdv-addr-chk');
@@ -6735,19 +7081,13 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
   if (locMenuBtn && locMenu) {
     locMenuBtn.onclick = (e) => {
       e.stopPropagation();
-      closeContactMenu();
-      closeDurMenu();
       const willOpen = locMenu.classList.contains('hidden');
-      locMenu.classList.toggle('hidden', !willOpen);
-      locMenuBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      closeAllRdvPopovers();
+      if (willOpen) {
+        positionFixedPopover(locMenuBtn, locMenu, { preferUp: true, minWidth: 255, maxWidth: 340, alignRight: true });
+        locMenuBtn.setAttribute('aria-expanded', 'true');
+      }
     };
-  }
-  if (rdvForm) {
-    rdvForm.addEventListener('click', (e) => {
-      if (!e.target.closest('#rdv-addr-dd-wrap')) closeLocMenu();
-      if (!e.target.closest('#rdv-contact-dd-wrap')) closeContactMenu();
-      if (!e.target.closest('#rdv-dur-dd-wrap')) closeDurMenu();
-    });
   }
   locInput.oninput = () => {
     locationManuallyEdited = locInput.value.trim().length > 0;
@@ -6762,7 +7102,7 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
     }
   });
 
-  $$('[data-fill-rdv-addr]').forEach((btn) => {
+  popoverHost.querySelectorAll('[data-fill-rdv-addr]').forEach((btn) => {
     btn.onclick = (e) => {
       e.stopPropagation();
       locationManuallyEdited = true;
@@ -6785,10 +7125,6 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
       if (locAutoHint) locAutoHint.textContent = formatAutoAddrHint(info);
     }
   };
-  if (dateInp) {
-    dateInp.onchange = handleDateChange;
-    dateInp.oninput = handleDateChange;
-  }
 
   const delBtn = $('#btn-delete-rdv');
   if (delBtn && isEdit) {
