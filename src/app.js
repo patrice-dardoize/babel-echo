@@ -6240,18 +6240,51 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
     </div>
 
     <form id="frm-new-rdv" style="display:flex;flex-direction:column;gap:11px;">
-      <label class="field-col">
-        <span>Personne / Contact associé</span>
-        <select id="rdv-contact" class="glass-select">
-          <option value="">— Aucun contact sélectionné —</option>
-          ${contacts
-            .map(
-              (c) =>
-                `<option value="${escapeHtml(c.id)}" ${c.id === selectedContactId ? 'selected' : ''}>${escapeHtml(getContactDisplayName(c))} (${escapeHtml(c.phoneDisplay)})</option>`
-            )
-            .join('')}
-        </select>
-      </label>
+      ${(() => {
+        const curContactObj = contacts.find((x) => x.id === selectedContactId) || null;
+        const curContactLbl = curContactObj
+          ? `${getContactDisplayName(curContactObj)}${curContactObj.phoneDisplay ? ` · ${curContactObj.phoneDisplay}` : ''}`
+          : '';
+        return `
+          <div class="field-col">
+            <label for="rdv-contact-input">Personne / Contact associé</label>
+            <input id="rdv-contact" type="hidden" value="${escapeHtml(selectedContactId)}" />
+            <div id="rdv-contact-dd-wrap" class="glass-dd" style="width:100%;">
+              <div class="rdv-combo-box">
+                <input
+                  id="rdv-contact-input"
+                  type="text"
+                  data-no-clear="1"
+                  autocomplete="off"
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded="false"
+                  aria-controls="rdv-contact-menu"
+                  class="glass-input"
+                  value="${escapeHtml(curContactLbl)}"
+                  placeholder="Rechercher un contact (nom, prénom, tél)…"
+                />
+                <div class="rdv-combo-actions">
+                  <button
+                    id="rdv-contact-clear"
+                    type="button"
+                    class="rdv-combo-btn ${curContactLbl ? '' : 'hidden'}"
+                    title="Effacer le contact"
+                    aria-label="Effacer le contact"
+                  >✕</button>
+                  <button
+                    id="rdv-contact-toggle"
+                    type="button"
+                    class="rdv-combo-btn"
+                    title="Afficher la liste des contacts"
+                    aria-label="Afficher la liste des contacts"
+                  >▾</button>
+                </div>
+              </div>
+              <div id="rdv-contact-menu" class="glass-dd-menu hidden" style="left:0;right:0;max-height:220px;overflow-y:auto;z-index:65;"></div>
+            </div>
+          </div>`;
+      })()}
 
       <div class="form-grid-2">
         <label class="field-col">
@@ -6301,54 +6334,66 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
         ⚠️ Ce jour est configuré comme jour sans rendez-vous dans Paramètres → Calendrier.
       </div>
 
-      <label class="field-col">
+      <div class="field-col">
         <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;">
-          <span>Adresse / Lieu</span>
+          <label for="rdv-location">Adresse / Lieu</label>
           <span id="rdv-addr-auto-hint" class="rdv-addr-auto-hint">${!isEdit ? escapeHtml(formatAutoAddrHint(initAddrInfo)) : ''}</span>
         </div>
         ${(() => {
           const filledAddrs = getNormalizedAddressTags(app.settings).filter((a) => a.value);
-          if (!filledAddrs.length) return '';
-          const matchedPreset = filledAddrs.find((a) => a.value === initialLocation);
           return `
-            <select id="rdv-location-preset" class="glass-select" style="margin-bottom:4px;">
-              <option value="" ${!matchedPreset ? 'selected' : ''}>— Choisir un lieu prédéfini (tags d'adresse) ou saisir ci-dessous —</option>
-              ${filledAddrs
-                .map((a) => {
-                  const daysTxt = formatOpenWeekdaysSummary(a.weekdays);
-                  return `<option value="${escapeHtml(a.value)}" ${matchedPreset?.id === a.id ? 'selected' : ''}>📍 ${escapeHtml(a.label || a.tag)}${daysTxt ? ` (${escapeHtml(daysTxt)})` : ''} — ${escapeHtml(a.value)}</option>`;
-                })
-                .join('')}
-            </select>
-            <div class="tags-bar" style="margin-bottom:4px;">
-              ${filledAddrs
-                .map((a) => {
-                  const daysTxt = formatOpenWeekdaysSummary(a.weekdays);
-                  return `<button type="button" class="tag-chip tag-chip-addr ${a.value === initialLocation ? 'glass-btn-active' : ''}" data-fill-rdv-addr="${escapeHtml(a.value)}" title="${escapeHtml(a.value)}">📍 ${escapeHtml(a.label || a.tag)}${daysTxt ? ` <span style="opacity:0.75;font-size:10.5px;">(${escapeHtml(daysTxt)})</span>` : ''}</button>`;
-                })
-                .join('')}
+            <div class="rdv-loc-row">
+              <input id="rdv-location" type="text" class="glass-input" value="${escapeHtml(initialLocation)}" placeholder="Saisir une adresse libre ou choisir un lieu" />
+              ${
+                filledAddrs.length
+                  ? `<div id="rdv-addr-dd-wrap" class="glass-dd" style="flex-shrink:0;">
+                      <button id="rdv-addr-menu-btn" type="button" class="glass-btn rdv-addr-menu-btn" aria-expanded="false" title="Choisir un lieu enregistré (tags d'adresse)">
+                        <span>📍 Lieux</span><span style="opacity:0.75;font-size:10px;">▾</span>
+                      </button>
+                      <div id="rdv-addr-menu" class="glass-dd-menu hidden" style="left:auto;right:0;top:auto;bottom:calc(100% + 6px);min-width:255px;max-width:min(340px,84vw);max-height:220px;overflow-y:auto;z-index:65;">
+                        ${filledAddrs
+                          .map((a) => {
+                            const daysTxt = formatOpenWeekdaysSummary(a.weekdays);
+                            const isCur = a.value === initialLocation;
+                            return `
+                              <button type="button" data-fill-rdv-addr="${escapeHtml(a.value)}" class="glass-dd-item rdv-addr-dd-item ${isCur ? 'active' : ''}">
+                                <span class="rdv-addr-dd-top">
+                                  <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📍 ${escapeHtml(a.label || a.tag)}${daysTxt ? ` <span style="opacity:0.72;font-weight:400;font-size:10.5px;">(${escapeHtml(daysTxt)})</span>` : ''}</span>
+                                  <span class="rdv-addr-chk" style="flex-shrink:0;">${isCur ? '✓' : ''}</span>
+                                </span>
+                                <span class="rdv-addr-dd-sub">${escapeHtml(a.value)}</span>
+                              </button>`;
+                          })
+                          .join('')}
+                      </div>
+                    </div>`
+                  : ''
+              }
             </div>`;
         })()}
-        <input id="rdv-location" type="text" class="glass-input" value="${escapeHtml(initialLocation)}" placeholder="Adresse du rendez-vous (ou choisissez ci-dessus)" />
-      </label>
+      </div>
 
       <label class="field-col">
         <span>Notes / Description (optionnel)</span>
         <textarea id="rdv-desc" rows="2" class="glass-input" placeholder="Code d'accès, précisions…">${escapeHtml(initialDesc)}</textarea>
       </label>
 
-      <div class="field-col">
-        <span>Statut du paiement</span>
-        <div class="pay-opt-grid" role="radiogroup" aria-label="Statut du paiement">
-          ${PAYMENT_STATUSES.map(
-            (p) => `
-            <button type="button" data-rdv-pay="${p.id}" aria-pressed="${pickedPayStatus === p.id ? 'true' : 'false'}" class="pay-opt-btn ${p.paid ? 'is-paid' : 'is-pending'} ${pickedPayStatus === p.id ? 'is-selected' : ''}">
-              <span>${p.icon} ${escapeHtml(p.label)}</span>
-              <span class="rdv-pay-check">${pickedPayStatus === p.id ? '✓' : ''}</span>
-            </button>`
-          ).join('')}
-        </div>
-      </div>
+      ${
+        isEdit
+          ? `<div class="field-col">
+              <span>Statut du paiement</span>
+              <div class="pay-opt-grid" role="radiogroup" aria-label="Statut du paiement">
+                ${PAYMENT_STATUSES.map(
+                  (p) => `
+                  <button type="button" data-rdv-pay="${p.id}" aria-pressed="${pickedPayStatus === p.id ? 'true' : 'false'}" class="pay-opt-btn ${p.paid ? 'is-paid' : 'is-pending'} ${pickedPayStatus === p.id ? 'is-selected' : ''}">
+                    <span>${p.icon} ${escapeHtml(p.label)}</span>
+                    <span class="rdv-pay-check">${pickedPayStatus === p.id ? '✓' : ''}</span>
+                  </button>`
+                ).join('')}
+              </div>
+            </div>`
+          : ''
+      }
 
       <div class="modal-footer" style="${isEdit ? 'justify-content:space-between;' : ''}">
         ${
@@ -6364,10 +6409,40 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
     </form>
   `);
 
+  const rdvForm = $('#frm-new-rdv');
   const contactSel = $('#rdv-contact');
+  const contactText = $('#rdv-contact-input');
+  const contactClearBtn = $('#rdv-contact-clear');
+  const contactToggleBtn = $('#rdv-contact-toggle');
+  const contactMenu = $('#rdv-contact-menu');
   const motifInp = $('#rdv-motif');
   const titleInp = $('#rdv-title');
+  const locInput = $('#rdv-location');
+  const locAutoHint = $('#rdv-addr-auto-hint');
+  const locMenuBtn = $('#rdv-addr-menu-btn');
+  const locMenu = $('#rdv-addr-menu');
+  const dateInp = $('#rdv-date');
+  const dateWarn = $('#rdv-date-closed-warn');
   let titleManuallyEdited = isEdit;
+  let locationManuallyEdited = isEdit;
+  let contactFocusIdx = -1;
+  let contactFiltered = [];
+
+  const srcIco = (src) => (src === 'google' ? '🔵' : src === 'phone' ? '📱' : '✦');
+  const fmtContactComboLabel = (c) =>
+    c ? `${getContactDisplayName(c)}${c.phoneDisplay ? ` · ${c.phoneDisplay}` : ''}` : '';
+
+  const closeContactMenu = () => {
+    if (!contactMenu || !contactText) return;
+    contactMenu.classList.add('hidden');
+    contactText.setAttribute('aria-expanded', 'false');
+    contactFocusIdx = -1;
+  };
+  const closeLocMenu = () => {
+    if (!locMenu || !locMenuBtn) return;
+    locMenu.classList.add('hidden');
+    locMenuBtn.setAttribute('aria-expanded', 'false');
+  };
 
   $$('[data-rdv-pay]').forEach((btn) => {
     btn.onclick = () => {
@@ -6395,56 +6470,192 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
     titleInp.parentElement?.classList.toggle('has-value', titleInp.value.length > 0);
   };
 
-  titleInp.oninput = () => {
-    titleManuallyEdited = true;
-  };
-  contactSel.onchange = () => {
+  const applyContactSelection = (cid) => {
+    const picked = contacts.find((x) => x.id === cid) || null;
+    if (contactSel) contactSel.value = picked ? picked.id : '';
+    if (contactText) contactText.value = fmtContactComboLabel(picked);
+    if (contactClearBtn) contactClearBtn.classList.toggle('hidden', !(contactText && contactText.value.length > 0));
     if (isEdit) {
-      // Update title gracefully if user swaps the contact on an existing RDV
-      const c = contacts.find((x) => x.id === contactSel.value);
       const motif = motifInp.value.trim() || 'Rendez-vous';
-      if (c) {
-        const name = `${c.prenom || ''} ${c.nom || ''}`.trim() || c.fullName;
+      if (picked) {
+        const name = `${picked.prenom || ''} ${picked.nom || ''}`.trim() || picked.fullName;
         titleInp.value = `${motif} — ${name}`;
+        titleInp.parentElement?.classList.toggle('has-value', titleInp.value.length > 0);
       }
     } else {
       autoUpdateTitle();
     }
+    closeContactMenu();
+  };
+
+  const renderContactMenu = (queryRaw = '') => {
+    if (!contactMenu) return;
+    const curId = contactSel?.value || '';
+    const curObj = contacts.find((x) => x.id === curId) || null;
+    const q = normalizeText(queryRaw);
+    const qDigits = String(queryRaw || '').replace(/[^0-9+]/g, '');
+    const isExactCurrent = curObj && normalizeText(fmtContactComboLabel(curObj)) === q;
+    const list =
+      !q || isExactCurrent
+        ? contacts
+        : contacts.filter((c) => {
+            const hay = normalizeText(
+              `${getContactDisplayName(c)} ${c.phoneDisplay || ''} ${c.phone || ''} ${c.email || ''}`
+            );
+            if (hay.includes(q)) return true;
+            if (qDigits.length >= 2) {
+              const pDigits = `${c.phone || ''} ${c.phoneDisplay || ''}`.replace(/[^0-9+]/g, '');
+              if (pDigits.includes(qDigits)) return true;
+            }
+            return false;
+          });
+    contactFiltered = list;
+    if (contactFocusIdx >= list.length) contactFocusIdx = list.length - 1;
+
+    const noneRow =
+      !q || isExactCurrent
+        ? `<button type="button" data-pick-rdv-contact="" class="glass-dd-item ${!curId ? 'active' : ''}">
+             <span style="opacity:0.8;">— Aucun contact —</span>
+             <span style="flex-shrink:0;">${!curId ? '✓' : ''}</span>
+           </button>`
+        : '';
+    const rowsHtml = list.length
+      ? list
+          .map((c, idx) => {
+            const isCur = c.id === curId;
+            const isKbd = idx === contactFocusIdx;
+            return `
+              <button type="button" data-pick-rdv-contact="${escapeHtml(c.id)}" class="glass-dd-item ${isCur || isKbd ? 'active' : ''}" style="gap:10px;">
+                <span style="display:flex;align-items:center;gap:6px;min-width:0;">
+                  <span style="flex-shrink:0;">${srcIco(c.source)}</span>
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(getContactDisplayName(c))}</span>
+                </span>
+                <span style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                  ${c.phoneDisplay ? `<span class="mono" style="font-size:11.5px;opacity:0.75;">${escapeHtml(c.phoneDisplay)}</span>` : ''}
+                  ${isCur ? '<span>✓</span>' : ''}
+                </span>
+              </button>`;
+          })
+          .join('')
+      : `<div style="padding:10px 12px;font-size:12px;color:var(--text-dim);text-align:center;">Aucun contact correspondant à « ${escapeHtml(queryRaw.trim())} »</div>`;
+
+    contactMenu.innerHTML = noneRow + rowsHtml;
+    contactMenu.querySelectorAll('[data-pick-rdv-contact]').forEach((btn) => {
+      btn.onmousedown = (e) => e.preventDefault();
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        applyContactSelection(btn.dataset.pickRdvContact || '');
+      };
+    });
+  };
+
+  const openContactMenu = (queryRaw = '') => {
+    if (!contactMenu || !contactText) return;
+    closeLocMenu();
+    renderContactMenu(queryRaw);
+    contactMenu.classList.remove('hidden');
+    contactText.setAttribute('aria-expanded', 'true');
+  };
+
+  if (contactText && contactMenu) {
+    contactText.onfocus = () => openContactMenu(contactText.value);
+    contactText.onclick = (e) => {
+      e.stopPropagation();
+      openContactMenu(contactText.value);
+    };
+    contactText.oninput = () => {
+      const val = contactText.value;
+      if (contactClearBtn) contactClearBtn.classList.toggle('hidden', val.length === 0);
+      if (!val.trim() && contactSel) contactSel.value = '';
+      contactFocusIdx = 0;
+      openContactMenu(val);
+    };
+    contactText.onkeydown = (e) => {
+      const isOpen = !contactMenu.classList.contains('hidden');
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (!isOpen) {
+          contactFocusIdx = 0;
+          openContactMenu(contactText.value);
+        } else if (contactFiltered.length) {
+          contactFocusIdx = (contactFocusIdx + 1) % contactFiltered.length;
+          renderContactMenu(contactText.value);
+        }
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (isOpen && contactFiltered.length) {
+          contactFocusIdx = contactFocusIdx <= 0 ? contactFiltered.length - 1 : contactFocusIdx - 1;
+          renderContactMenu(contactText.value);
+        }
+      } else if (e.key === 'Enter' && isOpen) {
+        e.preventDefault();
+        const pick = contactFiltered[contactFocusIdx >= 0 ? contactFocusIdx : 0];
+        if (pick) applyContactSelection(pick.id);
+        else closeContactMenu();
+      } else if (e.key === 'Escape' && isOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeContactMenu();
+      }
+    };
+  }
+  if (contactClearBtn) {
+    contactClearBtn.onclick = (e) => {
+      e.stopPropagation();
+      applyContactSelection('');
+      if (contactText) {
+        contactText.focus();
+        openContactMenu('');
+      }
+    };
+  }
+  if (contactToggleBtn && contactMenu) {
+    contactToggleBtn.onclick = (e) => {
+      e.stopPropagation();
+      if (contactMenu.classList.contains('hidden')) {
+        if (contactText) contactText.focus();
+        openContactMenu('');
+      } else {
+        closeContactMenu();
+      }
+    };
+  }
+
+  titleInp.oninput = () => {
+    titleManuallyEdited = true;
   };
   motifInp.oninput = autoUpdateTitle;
 
   $('#btn-modal-close').onclick = closeModal;
   $('#btn-modal-cancel').onclick = closeModal;
 
-  const locInput = $('#rdv-location');
-  const locPreset = $('#rdv-location-preset');
-  const locAutoHint = $('#rdv-addr-auto-hint');
-  const dateInp = $('#rdv-date');
-  const dateWarn = $('#rdv-date-closed-warn');
-  let locationManuallyEdited = isEdit;
   const syncLocPresetUi = () => {
     locInput.parentElement?.classList.toggle('has-value', locInput.value.length > 0);
     const curVal = locInput.value.trim();
-    if (locPreset) {
-      const matchOpt = Array.from(locPreset.options).find((o) => o.value && o.value === curVal);
-      locPreset.value = matchOpt ? matchOpt.value : '';
-    }
     $$('[data-fill-rdv-addr]').forEach((b) => {
-      b.classList.toggle('glass-btn-active', b.dataset.fillRdvAddr === curVal);
+      const isAct = b.dataset.fillRdvAddr === curVal;
+      b.classList.toggle('active', isAct);
+      const chk = b.querySelector('.rdv-addr-chk');
+      if (chk) chk.textContent = isAct ? '✓' : '';
     });
   };
-  if (locPreset) {
-    locPreset.onchange = () => {
-      if (locPreset.value) {
-        locationManuallyEdited = true;
-        if (locAutoHint) locAutoHint.textContent = '';
-        locInput.value = locPreset.value;
-        syncLocPresetUi();
-      }
+  if (locMenuBtn && locMenu) {
+    locMenuBtn.onclick = (e) => {
+      e.stopPropagation();
+      closeContactMenu();
+      const willOpen = locMenu.classList.contains('hidden');
+      locMenu.classList.toggle('hidden', !willOpen);
+      locMenuBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
     };
   }
+  if (rdvForm) {
+    rdvForm.addEventListener('click', (e) => {
+      if (!e.target.closest('#rdv-addr-dd-wrap')) closeLocMenu();
+      if (!e.target.closest('#rdv-contact-dd-wrap')) closeContactMenu();
+    });
+  }
   locInput.oninput = () => {
-    locationManuallyEdited = true;
+    locationManuallyEdited = locInput.value.trim().length > 0;
     if (locAutoHint) locAutoHint.textContent = '';
     syncLocPresetUi();
   };
@@ -6457,27 +6668,31 @@ function openAppointmentModal({ preselectedContactId = '', editEventKey = null }
   });
 
   $$('[data-fill-rdv-addr]').forEach((btn) => {
-    btn.onclick = () => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
       locationManuallyEdited = true;
       if (locAutoHint) locAutoHint.textContent = '';
       locInput.value = btn.dataset.fillRdvAddr;
       syncLocPresetUi();
+      closeLocMenu();
     };
   });
 
+  const handleDateChange = () => {
+    const pickedIso = dateInp?.value;
+    if (!pickedIso) return;
+    const pickedDt = parseLocalIsoDate(pickedIso);
+    if (dateWarn) dateWarn.classList.toggle('hidden', !isDateClosed(pickedDt));
+    if (!isEdit && !locationManuallyEdited) {
+      const info = getAddressTagForDate(app.settings, pickedDt);
+      locInput.value = info?.tag?.value || getDefaultAddressValue(app.settings);
+      syncLocPresetUi();
+      if (locAutoHint) locAutoHint.textContent = formatAutoAddrHint(info);
+    }
+  };
   if (dateInp) {
-    dateInp.onchange = () => {
-      const pickedIso = dateInp.value;
-      if (!pickedIso) return;
-      const pickedDt = parseLocalIsoDate(pickedIso);
-      if (dateWarn) dateWarn.classList.toggle('hidden', !isDateClosed(pickedDt));
-      if (!isEdit && !locationManuallyEdited) {
-        const info = getAddressTagForDate(app.settings, pickedDt);
-        locInput.value = info?.tag?.value || getDefaultAddressValue(app.settings);
-        syncLocPresetUi();
-        if (locAutoHint) locAutoHint.textContent = formatAutoAddrHint(info);
-      }
-    };
+    dateInp.onchange = handleDateChange;
+    dateInp.oninput = handleDateChange;
   }
 
   const delBtn = $('#btn-delete-rdv');
