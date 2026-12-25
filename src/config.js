@@ -4,8 +4,8 @@
  */
 export const APP_CONFIG = {
   appName: 'Babel Echo',
-  appVersion: '1.8.50',
-  buildTag: 'babel-echo-v1.8.50',
+  appVersion: '1.8.51',
+  buildTag: 'babel-echo-v1.8.51',
   babelAssetsUrl: 'https://patrice-dardoize.github.io/babel-assets',
   dedicatedCalendarName: 'Babel Echo',
   dedicatedCalendarDescription: 'Agenda dédié aux rendez-vous et relances SMS gérés par Babel Echo.',
