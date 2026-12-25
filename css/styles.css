@@ -3729,9 +3729,9 @@ a { color: inherit; text-decoration: none; }
 
 .wallpaper-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
   grid-auto-rows: max-content;
-  gap: 10px;
+  gap: 8px;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -3741,7 +3741,7 @@ a { color: inherit; text-decoration: none; }
 }
 .wp-card {
   position: relative;
-  border-radius: 14px;
+  border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.24);
   background: var(--glass-bg);
   overflow: hidden;
@@ -3770,8 +3770,8 @@ a { color: inherit; text-decoration: none; }
 }
 .wp-card-cap {
   width: 100%;
-  padding: 6px 8px;
-  font-size: 12px;
+  padding: 5px 6px;
+  font-size: 11.5px;
   font-weight: 500;
   text-align: center;
   border-top: 1px solid rgba(255, 255, 255, 0.16);
@@ -4997,7 +4997,8 @@ a { color: inherit; text-decoration: none; }
     min-height: auto;
     overflow-y: visible;
     padding: 2px 4px 4px 2px;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+    gap: 8px;
   }
   .search-input { min-width: 0; width: 100%; }
   .clearable-input-wrap.is-search-wrap { min-width: 0; width: 100%; }
