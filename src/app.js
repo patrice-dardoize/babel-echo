@@ -4092,9 +4092,11 @@ function renderSettingsView() {
         const wpId = `asset:${item.id}`;
         const isAct = !app.settings.customWallpaper && activeWp === wpId;
         const thumbUrl = resolveBabelAssetImageUrl(item, 'thumbnail');
-        const thumbStyle = thumbUrl
-          ? `style="background-image:url('${escapeHtml(thumbUrl)}');"`
-          : '';
+        const dimMeta = item?.dimensions?.thumbnail || item?.dimensions?.fullhd || item?.dimensions?.['4k'];
+        const ratioCss =
+          dimMeta?.width > 0 && dimMeta?.height > 0 ? `aspect-ratio:${dimMeta.width} / ${dimMeta.height};` : '';
+        const bgCss = thumbUrl ? `background-image:url('${escapeHtml(thumbUrl)}');` : '';
+        const thumbStyle = ratioCss || bgCss ? `style="${ratioCss}${bgCss}"` : '';
         return `
           <button type="button" class="wp-card ${isAct ? 'active' : ''}" data-wp="${escapeHtml(wpId)}">
             <div class="wp-card-thumb wp-aurora" ${thumbStyle}></div>

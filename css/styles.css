@@ -3759,9 +3759,11 @@ a { color: inherit; text-decoration: none; }
 .wp-card-thumb {
   position: relative;
   width: 100%;
-  height: 76px;
+  aspect-ratio: 16 / 9;
+  height: auto;
   background-size: cover;
   background-position: center;
+  background-repeat: no-repeat;
   display: flex;
   align-items: center;
   justify-content: center;
