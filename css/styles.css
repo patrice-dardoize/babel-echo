@@ -5,8 +5,8 @@
   --glass-bg-strong: rgba(15, 23, 42, 0.60);
   --glass-border: rgba(255, 255, 255, 0.24);
   --glass-border-strong: rgba(255, 255, 255, 0.44);
-  --glass-shadow: 0 10px 36px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.28);
-  --glass-card-shadow: 0 6px 20px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  --glass-shadow: 0 4px 12px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  --glass-card-shadow: 0 2px 6px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.18);
   --text-main: #ffffff;
   --text-muted: rgba(255, 255, 255, 0.84);
   --text-dim: rgba(255, 255, 255, 0.64);
@@ -43,8 +43,8 @@
   --glass-bg-strong: rgba(255, 255, 255, 0.74);
   --glass-border: rgba(255, 255, 255, 0.56);
   --glass-border-strong: rgba(255, 255, 255, 0.80);
-  --glass-shadow: 0 10px 34px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.82);
-  --glass-card-shadow: 0 6px 20px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.76);
+  --glass-shadow: 0 4px 12px rgba(15, 23, 42, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  --glass-card-shadow: 0 2px 6px rgba(15, 23, 42, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.72);
   --text-main: #020617;
   --text-muted: #1e293b;
   --text-dim: #475569;
@@ -631,8 +631,9 @@ a { color: inherit; text-decoration: none; }
   gap: 14px;
   flex: 1 1 auto;
   min-height: 0;
+  min-width: 0;
   align-items: stretch;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .left-nav {
@@ -829,7 +830,7 @@ a { color: inherit; text-decoration: none; }
   display: flex;
   flex-direction: column;
   gap: 12px;
-  overflow: hidden;
+  overflow: visible;
 }
 .view-content {
   flex: 1 1 auto;
@@ -840,7 +841,7 @@ a { color: inherit; text-decoration: none; }
   flex-direction: column;
   gap: 12px;
   max-width: 100%;
-  overflow: hidden;
+  overflow: visible;
 }
 .view-content > .kpi-grid,
 .view-content > .toolbar {
@@ -853,8 +854,8 @@ a { color: inherit; text-decoration: none; }
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior-y: contain;
-  padding: 2px 6px 16px 2px;
-  margin: -2px -6px 0 -2px;
+  padding: 6px 10px 18px 8px;
+  margin: -6px -10px 0 -8px;
 }
 .mobile-nav-wrap { display: none; position: relative; z-index: 42; }
 .mobile-nav-wrap.hidden { display: none !important; }
@@ -2498,7 +2499,7 @@ a { color: inherit; text-decoration: none; }
 
 /* Unified Typed Tags Screen (Paramètres -> Relances) */
 .settings-screen.settings-screen-tags {
-  overflow: hidden;
+  overflow: visible;
   padding: 0;
   margin: 0;
   gap: 12px;
@@ -2982,8 +2983,8 @@ a { color: inherit; text-decoration: none; }
   flex: 1 1 auto;
   min-height: 0;
   height: 100%;
-  padding: 2px 6px 16px 2px;
-  margin: -2px -6px 0 -2px;
+  padding: 6px 10px 18px 8px;
+  margin: -6px -10px 0 -8px;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior-y: contain;
@@ -3042,7 +3043,7 @@ a { color: inherit; text-decoration: none; }
   border: 1px solid rgba(255, 255, 255, 0.22);
   backdrop-filter: blur(18px) saturate(145%);
   -webkit-backdrop-filter: blur(18px) saturate(145%);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
 }
 .panel-title + .panel-sub {
   margin-top: 6px;
@@ -3051,7 +3052,7 @@ a { color: inherit; text-decoration: none; }
   color: #0f172a;
   background: rgba(255, 255, 255, 0.54);
   border-color: rgba(255, 255, 255, 0.56);
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.07);
 }
 :root[data-ui-style="classic"] .panel-title {
   text-shadow: none;
@@ -3556,8 +3557,9 @@ a { color: inherit; text-decoration: none; }
 
 /* Babel Hub Appearance Screen (2-column layout, tiles, accent swatches, zoom, framed wallpaper gallery) */
 .settings-screen.settings-screen-appearance {
-  overflow: hidden;
-  padding-bottom: 4px;
+  overflow: visible;
+  padding: 0 0 4px;
+  margin: 0;
 }
 .settings-screen.settings-screen-appearance > div:first-child {
   flex-shrink: 0;
@@ -3567,9 +3569,10 @@ a { color: inherit; text-decoration: none; }
   min-height: 0;
   display: grid;
   grid-template-columns: 245px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 18px;
   align-items: stretch;
-  overflow: hidden;
+  overflow: visible;
 }
 .gen-left-col {
   display: flex;
@@ -3578,8 +3581,10 @@ a { color: inherit; text-decoration: none; }
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior-y: contain;
-  padding-right: 4px;
+  padding: 6px 8px 10px 6px;
+  margin: -6px -4px 0 -6px;
 }
 .gen-left-col .glass-dd-menu {
   top: auto;
@@ -3592,7 +3597,7 @@ a { color: inherit; text-decoration: none; }
   min-width: 0;
   min-height: 0;
   height: 100%;
-  overflow: hidden;
+  overflow: visible;
 }
 .gen-right-col > .field-label {
   flex-shrink: 0;
@@ -3735,9 +3740,11 @@ a { color: inherit; text-decoration: none; }
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior-y: contain;
   align-content: start;
-  padding: 2px 6px 8px 2px;
+  padding: 6px 8px 10px 6px;
+  margin: -4px -8px 0 -6px;
 }
 .wp-card {
   position: relative;
@@ -3788,11 +3795,11 @@ a { color: inherit; text-decoration: none; }
 }
 .wp-card.active {
   border-color: var(--accent-border) !important;
-  box-shadow: 0 0 0 2px var(--accent-ring), 0 6px 18px rgba(0, 0, 0, 0.16);
+  box-shadow: 0 0 0 2px var(--accent-ring), 0 2px 8px rgba(0, 0, 0, 0.14);
 }
 :root[data-theme="light"] .wp-card.active {
   border-color: var(--accent-border-light) !important;
-  box-shadow: 0 0 0 1px var(--accent-border-light), 0 4px 14px var(--accent-ring);
+  box-shadow: 0 0 0 1px var(--accent-border-light), 0 2px 8px var(--accent-ring);
 }
 .wp-card.active .wp-card-cap {
   background: var(--accent-soft);
@@ -4964,12 +4971,14 @@ a { color: inherit; text-decoration: none; }
   .gen-layout-grid {
     flex: 0 0 auto;
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
     gap: 14px;
     overflow: visible;
   }
   .gen-left-col {
     overflow: visible;
-    padding-right: 0;
+    padding: 0;
+    margin: 0;
   }
   .gen-left-col .glass-dd-menu {
     top: calc(100% + 6px);
@@ -4996,7 +5005,8 @@ a { color: inherit; text-decoration: none; }
     flex: none;
     min-height: auto;
     overflow-y: visible;
-    padding: 2px 4px 4px 2px;
+    padding: 2px 0 4px;
+    margin: 0;
     grid-template-columns: repeat(auto-fill, minmax(135px, 1fr));
     gap: 10px;
   }
